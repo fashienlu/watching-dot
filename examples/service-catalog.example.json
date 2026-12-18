@@ -1,0 +1,6 @@
+{
+  "services": [
+    {"id":"demo","name":"Illustrative service","port":19001},
+    {"id":"demo-child","name":"Illustrative companion","parentId":"demo","port":19002}
+  ]
+}

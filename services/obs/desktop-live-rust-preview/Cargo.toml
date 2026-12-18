@@ -1,0 +1,12 @@
+[package]
+name="watching-dot"
+version="0.1.0"
+edition="2024"
+[[bin]]
+name="desktop-live-shadow"
+path="src/main.rs"
+[dependencies]
+serde_json="1"
+sha2="0.10"
+base64="0.22"
+tungstenite="0.28"

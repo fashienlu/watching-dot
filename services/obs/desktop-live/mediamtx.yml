@@ -1,0 +1,38 @@
+logLevel: info
+logDestinations: [stdout]
+logStructured: false
+rtsp: false
+webrtc: false
+srt: false
+moq: false
+api: false
+metrics: false
+pprof: false
+playback: false
+rtmp: true
+rtmpEncryption: "no"
+rtmpAddress: 127.0.0.1:19563
+hls: true
+hlsAddress: 127.0.0.1:48988
+hlsEncryption: false
+hlsAllowOrigins: []
+hlsAlwaysRemux: false
+hlsVariant: fmp4
+hlsSegmentCount: 4
+hlsSegmentDuration: 1s
+hlsMuxerCloseAfter: 25s
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass:
+    ips: [127.0.0.1/32]
+    permissions:
+      - action: publish
+        path: desktop
+      - action: read
+        path: desktop
+paths:
+  desktop:
+    source: publisher
+    overridePublisher: false
+    record: false

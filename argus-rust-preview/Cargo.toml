@@ -1,0 +1,10 @@
+[package]
+name="watching-dot"
+version="0.1.0"
+edition="2024"
+[[bin]]
+name="argus-collector-preview"
+path="src/main.rs"
+[dependencies]
+serde_json="1"
+rusqlite={version="0.37", features=["bundled"]}

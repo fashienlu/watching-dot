@@ -1,0 +1,15 @@
+target/
+build-tmp/
+*.exe
+*.dll
+*.log
+*.jsonl
+*.mkv
+*.mp4
+*.pid
+*.flag
+*.db
+*.pem
+*.pfx
+*.key
+.env*

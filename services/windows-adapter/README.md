@@ -1,0 +1,1 @@
+Windows-only PowerShell adapter retained by design. Use these sanitized files as a code reference, not an installer. Despite its historical filename, VScreen-InteractiveService.ps1 is the Windows outer queue; the current Agent-VScreen broker is separate and implemented in Rust.

@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-wd-canvas: light-dark(#f3f3f4, #141415);
+  --color-wd-card: light-dark(#fff, #212123);
+  --color-wd-text: light-dark(#1b1b1d, #f0f0f2);
+  --color-wd-line: light-dark(#dedee1, #38383b);
+  --color-wd-ok: light-dark(#176741, #74e2a5);
+}
+
+:root {
+  color-scheme: light dark;
+}

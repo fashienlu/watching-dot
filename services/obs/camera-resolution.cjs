@@ -1,0 +1,11 @@
+'use strict';
+const fs=require('fs'),path=require('path');
+const flag=path.join(__dirname,'camera-2k-trial.flag');
+const enabled=()=>fs.existsSync(flag);
+const size=high=>high?[2560,1440]:[1920,1080];
+const supported=(w,h)=>[false,true].some(high=>{const [a,b]=size(high);return (w===a&&h===b)||(w===b&&h===a);});
+const rollback=()=>{try{fs.unlinkSync(flag);}catch(e){if(e.code!=='ENOENT')throw e;}};
+const trip=(h,rise)=>!Number.isFinite(h.batteryC)||!Number.isFinite(h.thermal)||h.batteryC>=37.8||h.thermal>=1||rise>=0.6;
+const boundedTrial=()=>{try{const v=JSON.parse(fs.readFileSync(flag,'utf8'));return typeof v.id==='string'&&Number.isFinite(v.until)&&v.until>Date.now()&&v.until-Date.now()<=25*60000?v:null;}catch{return null;}};
+const emergency=h=>!Number.isFinite(h.batteryC)||!Number.isFinite(h.thermal)||h.batteryC>=39||h.thermal>=2;
+module.exports={enabled,size,supported,rollback,trip,boundedTrial,emergency};

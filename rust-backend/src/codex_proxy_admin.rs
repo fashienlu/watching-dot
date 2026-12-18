@@ -1,0 +1,94 @@
+//! Fixed local broker. Watching Dot login gates every call; admin credential stays server-side.
+use axum::{Json,extract::{Form,Path,State},http::{HeaderMap,StatusCode},response::{IntoResponse,Response}};
+use serde::Deserialize;
+use serde_json::{Value,json};
+use std::{io::{Read,Write},net::{SocketAddr,TcpStream},os::windows::fs::MetadataExt,path::Path as FsPath,time::Duration};
+use super::{Shared,authenticated,same_origin,csrf};
+const LIMIT:usize=256*1024;
+const PORT:u16=18081;
+#[derive(Deserialize)]pub struct Mutation{form_token:String,label:Option<String>,config:Option<String>,id:Option<String>}
+fn token(root:&FsPath)->Option<String>{
+    let data=root.join("data");let path=data.join("codex-proxy-admin.token");
+    let m=std::fs::symlink_metadata(&path).ok()?;
+    if !m.is_file()||m.file_attributes()&0x400!=0||m.len()>150{return None}
+    let data=std::fs::canonicalize(data).ok()?;
+    if !data.starts_with(root)||std::fs::canonicalize(&path).ok()?!=data.join("codex-proxy-admin.token"){return None}
+    let s=std::fs::read_to_string(path).ok()?.trim().to_owned();
+    ((43..=128).contains(&s.len())&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'||b==b'_')).then_some(s)
+}
+fn key_id(s:&str)->bool{
+    s.len()==36&&s.bytes().enumerate().all(|(i,b)|if matches!(i,8|13|18|23){b==b'-'}else{b.is_ascii_digit()||matches!(b,b'a'..=b'f')})
+}
+fn err(status:StatusCode)->Response{(status,Json(json!({"error":"Codex Proxy 管理端未确认请求"}))).into_response()}
+fn local(secret:String,method:&'static str,path:String,data:Vec<u8>)->Option<(u16,Value)>{
+    let mut c=TcpStream::connect_timeout(&SocketAddr::from(([127,0,0,1],PORT)),Duration::from_millis(650)).ok()?;
+    c.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    c.set_write_timeout(Some(Duration::from_secs(1))).ok()?;
+    write!(c,"{method} {path} HTTP/1.0\r\nHost: 127.0.0.1:{PORT}\r\nAuthorization: Bearer {secret}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",data.len()).ok()?;
+    c.write_all(&data).ok()?;
+    let mut bytes=Vec::new();c.take((LIMIT+1) as u64).read_to_end(&mut bytes).ok()?;
+    if bytes.len()>LIMIT{return None}
+    let i=bytes.windows(4).position(|w|w==b"\r\n\r\n")?;
+    if i>4096{return None}
+    let header=std::str::from_utf8(&bytes[..i]).ok()?;
+    let mut lines=header.lines();let mut first=lines.next()?.split_whitespace();
+    if !matches!(first.next()?, "HTTP/1.0"|"HTTP/1.1"){return None}
+    let code=first.next()?.parse::<u16>().ok()?;
+    let mut length=None;
+    for l in lines{let (key,val)=l.split_once(':')?;
+      if key.eq_ignore_ascii_case("transfer-encoding"){return None}
+      if key.eq_ignore_ascii_case("content-length"){
+        if length.is_some(){return None} length=Some(val.trim().parse::<usize>().ok()?);
+      }
+    }
+    let body=&bytes[i+4..];if length!=Some(body.len()){return None}
+    let value=serde_json::from_slice::<Value>(body).ok()?;
+    if !value.is_object(){return None}
+    Some((code,value))
+}
+async fn invoke(a:&Shared,method:&'static str,path:String,body:Value,one_time:bool)->Response{
+    let Some(secret)=token(&a.root)else{return err(StatusCode::SERVICE_UNAVAILABLE)};
+    let data=if body.is_null(){Vec::new()}else{serde_json::to_vec(&body).unwrap_or_default()};
+    let t=tokio::task::spawn_blocking(move||local(secret,method,path,data));
+    match tokio::time::timeout(Duration::from_secs(4),t).await.ok().and_then(|o|o.ok()).flatten(){
+      Some((code,mut value)) if (200..300).contains(&code)=>{
+        if !one_time && let Some(obj)=value.as_object_mut(){obj.remove("token");}
+        (StatusCode::from_u16(code).unwrap_or(StatusCode::OK),Json(value)).into_response()
+      },
+      Some((400|404|409|422|429,_))=>err(StatusCode::CONFLICT),
+      _=>err(StatusCode::SERVICE_UNAVAILABLE)
+    }
+}
+pub async fn status(State(a):State<Shared>,h:HeaderMap)->Response{
+    if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
+    if h.get("sec-fetch-site").is_some_and(|v|v=="cross-site"){return StatusCode::FORBIDDEN.into_response()}
+    invoke(&a,"GET","/admin/v1/status".into(),Value::Null,false).await
+}
+pub async fn mutate(State(a):State<Shared>,h:HeaderMap,Path(op):Path<String>,Form(f):Form<Mutation>)->Response{
+    if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
+    if !same_origin(&h)||!csrf(&h,&f.form_token){return StatusCode::FORBIDDEN.into_response()}
+    match op.as_str(){
+      "config"=>{
+        let Some(raw)=f.config.filter(|x|x.len()<=8000)else{return err(StatusCode::BAD_REQUEST)};
+        let Ok(v)=serde_json::from_str::<Value>(&raw)else{return err(StatusCode::BAD_REQUEST)};
+        if !v.is_object(){return err(StatusCode::BAD_REQUEST)}
+        invoke(&a,"PUT","/admin/v1/config".into(),v,false).await
+      },
+      "create-key"=>{
+        let Some(label)=f.label.map(|s|s.trim().to_owned()).filter(|s|!s.is_empty()&&s.chars().count()<=64&&!s.chars().any(char::is_control))else{return err(StatusCode::BAD_REQUEST)};
+        invoke(&a,"POST","/admin/v1/keys".into(),json!({ "label":label }),true).await
+      },
+      "revoke-key"=>{
+        let Some(id)=f.id.filter(|x|key_id(x))else{return err(StatusCode::BAD_REQUEST)};
+        invoke(&a,"DELETE",format!("/admin/v1/keys/{id}"),Value::Null,false).await
+      },
+      _=>StatusCode::NOT_FOUND.into_response()
+    }
+}
+#[cfg(test)]mod tests{
+ use super::*;
+ #[test]fn ids_are_strict(){
+   assert!(key_id("01ae1436-e408-4645-941d-0c9fabae7d99"));
+   assert!(!key_id("../anything"));assert!(!key_id("01AE1436-e408-4645-941d-0c9fabae7d99"));
+ }
+}
