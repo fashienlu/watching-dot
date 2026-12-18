@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",
-    "test": "node --experimental-strip-types --test src/status.test.ts src/actions.test.ts src/resource-data.test.ts src/banners.test.ts src/conversation.test.ts src/media-controls.test.ts src/device-files.test.ts"
+    "test": "node --experimental-strip-types --test \"src/*.test.ts\""
   },
   "dependencies": {
     "class-variance-authority": "0.7.1",
