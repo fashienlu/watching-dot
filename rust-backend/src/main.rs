@@ -281,7 +281,7 @@ fn router(a:Shared)->Router{
         .route("/api/codex-proxy/admin",get(codex_proxy_admin::status))
         .route("/api/codex-proxy/admin/{op}",post(codex_proxy_admin::mutate).layer(DefaultBodyLimit::max(18000)))
         .route("/console-ui/assets/{name}",get(asset)).route("/api/status",get(snapshot))
-        .route("/api/services/receiver/notices",get(notices::inbox)).route("/api/history",get(history::history)).route("/api/resources/history",get(history::history_resources))
+        .route("/api/services/receiver/notices",get(notices::inbox)).route("/api/history",get(history::history)).route("/api/resources/history",get(history::history_resources)).route("/api/resources/current",get(history::current_resources))
         .route("/api/services/{id}/action",post(operations::action))
         .route("/api/fixture/operations",get(operations::fixture_history))
         .route("/api/device-files/{device}/{op}",get(device_files::get).post(device_files::post))

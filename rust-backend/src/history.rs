@@ -93,3 +93,75 @@ async fn responder(a:Shared,h:HeaderMap,query:impl FnOnce(&App)->Result<Value,St
 }
 pub async fn history(State(a):State<Shared>,h:HeaderMap,Query(q):Query<History>)->Response{responder(a,h,move|a|rows(a,q)).await}
 pub async fn history_resources(State(a):State<Shared>,h:HeaderMap,Query(q):Query<Series>)->Response{responder(a,h,move|a|series(a,q)).await}
+
+const CURRENT_FIELDS: [&str;8]=["cpu","memMiB","gpu","vramMiB","diskReadKiBps","diskWriteKiBps","netRxKiBps","netTxKiBps"];
+fn current_processes(series: &Value) -> serde_json::Map<String,Value> {
+    series.as_object().into_iter().flatten().filter_map(|(key,v)|{
+        let (id,slot)=key.split_once(':')?;
+        if id.len()>31||!valid_id(id)||!matches!(slot,"main"|"mux1"|"mux2"|"mux3"|"mux4"){return None}
+        let metrics=v.as_object()?;
+        let allowlisted=metrics.iter().filter(|(name,value)| {
+            CURRENT_FIELDS.contains(&name.as_str())&&value.as_f64().is_some_and(|n|n.is_finite()&&n>=0.)
+        }).map(|(k,v)|(k.clone(),v.clone())).collect::<serde_json::Map<String,Value>>();
+        (!allowlisted.is_empty()).then(||(key.clone(),Value::Object(allowlisted)))
+    }).collect()
+}
+fn current_at(root:&Path,now:u64)->Result<Value,StatusCode>{
+    let empty=||json!({"at":now,"processes":{}});
+    let path=root.join("data/argus-resource-history.sqlite");
+    match std::fs::metadata(&path){
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(empty()),
+        Ok(m) if m.is_file()=>{},
+        _=>return Err(StatusCode::SERVICE_UNAVAILABLE),
+    }
+    let conn=db(&path).map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    use rusqlite::OptionalExtension;
+    let row=conn.query_row(
+        "SELECT at,series FROM resource_samples WHERE at>=?1 AND at<=?2 ORDER BY at DESC LIMIT 1",
+        params![now.saturating_sub(30_000),now],
+        |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)),
+    ).optional().map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    let Some((at,raw))=row else{return Ok(empty())};
+    let v:Value=serde_json::from_str(&raw).map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+    if !v.is_object(){return Err(StatusCode::SERVICE_UNAVAILABLE)}
+    Ok(json!({"at":at,"processes":current_processes(&v)}))
+}
+pub async fn current_resources(State(a):State<Shared>,h:HeaderMap)->Response{
+    responder(a,h,|a|current_at(&a.root,now())).await
+}
+#[cfg(test)]
+mod current_tests {
+    use super::*;
+    #[test]
+    fn selects_newest_fresh_row_without_inventing_data(){
+        let root=std::env::temp_dir().join(format!("wd-resource-{}",super::super::random_token()));
+        let data=root.join("data");
+        let clock=2_000_000_u64;
+        assert_eq!(current_at(&root,clock).unwrap(),json!({"at":clock,"processes":{}}));
+        std::fs::create_dir_all(&data).unwrap();
+        let path=data.join("argus-resource-history.sqlite");
+        {
+            let conn=Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE resource_samples(at INTEGER PRIMARY KEY, series TEXT NOT NULL);").unwrap();
+            let sample=json!({"relay:main":{"cpu":0,"gpu":null}}).to_string();
+            for at in [clock-31_000,clock-8_000,clock-1_000,clock+1]{
+                conn.execute("INSERT INTO resource_samples VALUES(?1,?2)",params![at,&sample]).unwrap();
+            }
+        }
+        let fresh=current_at(&root,clock).unwrap();
+        let stale=current_at(&root,clock+40_000).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&data).unwrap();
+        std::fs::remove_dir(&root).unwrap();
+        assert_eq!(fresh,json!({"at":clock-1_000,"processes":{"relay:main":{"cpu":0}}}));
+        assert_eq!(stale,json!({"at":clock+40_000,"processes":{}}));
+    }
+    #[test]
+    fn preserves_real_zero_and_never_infers_missing_metrics(){
+        let v=json!({"webdav-c:main":{"cpu":0,"gpu":null,"memMiB":"4","netRxKiBps":-1,"privatePath":"path"},
+            "obs-desktop:mux2":{"diskWriteKiBps":3.5},"../other:main":{"cpu":8},"obs-desktop:mux9":{"cpu":1},
+            "empty:main":{"cpu":null}});
+        assert_eq!(Value::Object(current_processes(&v)),
+            json!({"webdav-c:main":{"cpu":0},"obs-desktop:mux2":{"diskWriteKiBps":3.5}}));
+    }
+}
