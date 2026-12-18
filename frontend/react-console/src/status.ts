@@ -1,5 +1,5 @@
 export type Action = 'start' | 'stop' | 'restart'
-export interface Service { id: string; name: string; status: string; label: string; detail?: string; parentId?: string }
+export interface Service { id: string; name: string; status: string; label: string; detail?: string; parentId?: string; mode?: 'zte-native'; controlPending?: boolean }
 export interface Operation {id:string; action:Action; at:number; state:string}
 export interface Snapshot { at: number; services: Service[]; controls:string[]; operation?:Operation; degraded:boolean }
 export const validId = (s:string) => /^[a-z0-9][a-z0-9-]{0,60}$/.test(s)
@@ -16,7 +16,7 @@ export function parseSnapshot(x: unknown): Snapshot {
  const services = x.services.map((s: unknown): Service => {
   if (!record(s) || typeof s.id !== 'string' || !validId(s.id) || typeof s.name !== 'string' || typeof s.status !== 'string' || ids.has(s.id)) throw new Error('服务列表格式不正确')
   ids.add(s.id)
-  return {id:s.id,name:s.name,status:s.status,label:typeof s.label==='string'?s.label:s.status,detail:typeof s.detail==='string'?s.detail:undefined,parentId:typeof s.parentId==='string'?s.parentId:undefined}
+  return {id:s.id,name:s.name,status:s.status,label:typeof s.label==='string'?s.label:s.status,detail:typeof s.detail==='string'?s.detail:undefined,parentId:typeof s.parentId==='string'?s.parentId:undefined,mode:s.mode==='zte-native'?'zte-native':undefined,controlPending:s.controlPending===true}
  })
  const controls=Array.isArray(x.controls)?x.controls.filter((id):id is string=>typeof id==='string'&&ids.has(id)):[]
  return {at,services,controls,operation:operation(x.operation),degraded:x.error!=null}

@@ -1,5 +1,6 @@
 import {record} from './status.ts'
-export type Metric='cpu'|'memMiB'|'gpu'
+export const resourceFields=['cpu','memMiB','gpu','vramMiB','diskReadKiBps','diskWriteKiBps','netRxKiBps','netTxKiBps'] as const
+export type Metric=typeof resourceFields[number]
 export type Point={t:number;v:Record<string,number>}
 export type History={labels:Record<string,string>;points:Point[]}
 export function parseHistory(x:unknown):History{
@@ -25,4 +26,14 @@ export function splitCpu(history:History,threshold:number){
   return found?sum:null
  }
  return {major,other,value}
+}
+
+export function latestServiceResource(point:Point|undefined,metric:Metric,id:string,now=Date.now()){
+ if(!point||now-point.t>30000||point.t-now>5000)return undefined
+ if(id==='webdav'){
+  if(metric==='gpu')return undefined
+  const c=point.v['webdav-c:main'],d=point.v['webdav-d:main']
+  return c===undefined||d===undefined?undefined:c+d
+ }
+ return point.v[id+':main']
 }

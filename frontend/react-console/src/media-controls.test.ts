@@ -25,3 +25,21 @@ test('posts one fixed form and rejects an ambiguous receipt without retry',async
  }),/invalid receipt/)
  assert.equal(writes,1)
 })
+
+
+test('only addresses the desktop OBS window and verifies its reported visibility',async()=>{
+ for(const [command,action,visibility] of [['showWindow','show','visible'],['hideWindow','hide','hidden']] as const){
+  for(const state of [visibility,'missing',visibility==='visible'?'hidden':'visible']){
+   let writes=0
+   const work=controlMedia(command,token,signal,async(path,init)=>{
+    if(init?.method!=='POST')return Response.json({at:Date.now(),services:[]})
+    writes++
+    assert.equal(path,'/api/services/obs-desktop/window')
+    assert.deepEqual(Object.fromEntries(init.body as URLSearchParams),{window:action,form_token:token})
+    return Response.json({ok:true,states:{'obs-desktop':state,'obs-camera':visibility}})
+   })
+   if(state===visibility)await work;else await assert.rejects(work,/invalid receipt/)
+   assert.equal(writes,1)
+  }
+ }
+})

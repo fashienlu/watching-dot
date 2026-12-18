@@ -3,3 +3,14 @@ const h=parseHistory({labels:{a:'主服务',b:'低占用',c:'占用边界'},poin
 test('3% uses peak, exactly 3 stays visible',()=>{const g=splitCpu(h,3);assert.deepEqual(g.major,['a','c']);assert.deepEqual(g.other,['b']);assert.equal(g.value(h.points[0],'__other__'),0.3)})
 test('threshold recomputes aggregate, missing samples stay null',()=>{const g=splitCpu(h,5);assert.deepEqual(g.other,['a','b','c']);assert.equal(g.value(h.points[1],'__other__'),5);assert.equal(splitCpu(h,3).value(h.points[1],'__other__'),null)})
 test('rejects duplicate timestamps and strips bad fields',()=>{assert.throws(()=>parseHistory({labels:{a:'X'},points:[{t:1,v:{}},{t:1,v:{}}]}));assert.deepEqual(parseHistory({labels:{a:'X'},points:[{t:1,v:{a:'bad',z:2}}]}).points[0].v,{})})
+
+import {latestServiceResource} from './resource-data.ts'
+test('combines WebDAV CPU and private memory only when both samples are present',()=>{
+ const t=100000
+ const both={t,v:{'webdav-c:main':0,'webdav-d:main':3.5}}
+ assert.equal(latestServiceResource(both,'cpu','webdav',t),3.5)
+ assert.equal(latestServiceResource(both,'memMiB','webdav',t),3.5)
+ assert.equal(latestServiceResource(both,'gpu','webdav',t),undefined)
+ assert.equal(latestServiceResource({t,v:{'webdav-c:main':7}},'cpu','webdav',t),undefined)
+ assert.equal(latestServiceResource(both,'cpu','webdav',t+31000),undefined)
+})

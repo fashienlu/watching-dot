@@ -1,13 +1,71 @@
 @import "tailwindcss";
-
-@theme inline {
-  --color-wd-canvas: light-dark(#f3f3f4, #141415);
-  --color-wd-card: light-dark(#fff, #212123);
-  --color-wd-text: light-dark(#1b1b1d, #f0f0f2);
-  --color-wd-line: light-dark(#dedee1, #38383b);
-  --color-wd-ok: light-dark(#176741, #74e2a5);
-}
-
+@import "tw-animate-css";
+@custom-variant dark (&:is(.dark *));
 :root {
-  color-scheme: light dark;
+ color-scheme: light dark;
+ --background: light-dark(#f6f6f7,#151517);
+ --foreground: light-dark(#202024,#f3f3f5);
+ --card: light-dark(#fff,#212123);
+ --card-foreground: var(--foreground);
+ --popover: var(--card);
+ --popover-foreground: var(--foreground);
+ --primary: light-dark(#26262a,#ededee);
+ --primary-foreground: light-dark(#fff,#202024);
+ --secondary: light-dark(#ebebee,#2e2e33);
+ --secondary-foreground: var(--foreground);
+ --muted: var(--secondary);
+ --muted-foreground: light-dark(#515159,#b0b0ba);
+ --accent: light-dark(#eeeef1,#343439);
+ --accent-foreground: var(--foreground);
+ --destructive: light-dark(#b52837,#ff8c99);
+ --border: light-dark(#dadade,#3c3c43);
+ --input: light-dark(#aaaab2,#777781);
+ --ring: light-dark(#48484f,#aeafb6);
+ --sidebar: light-dark(#fdfdfd,#1a1a1d);
+ --sidebar-foreground: var(--foreground);
+ --sidebar-primary: var(--primary);
+ --sidebar-primary-foreground: var(--primary-foreground);
+ --sidebar-accent: var(--accent);
+ --sidebar-accent-foreground: var(--foreground);
+ --sidebar-border: var(--border);
+ --sidebar-ring: var(--ring);
 }
+@theme inline {
+ --color-background: var(--background); --color-foreground: var(--foreground);
+ --color-card: var(--card); --color-card-foreground: var(--card-foreground);
+ --color-popover: var(--popover); --color-popover-foreground: var(--popover-foreground);
+ --color-primary: var(--primary); --color-primary-foreground: var(--primary-foreground);
+ --color-secondary: var(--secondary); --color-secondary-foreground: var(--secondary-foreground);
+ --color-muted: var(--muted); --color-muted-foreground: var(--muted-foreground);
+ --color-accent: var(--accent); --color-accent-foreground: var(--accent-foreground);
+ --color-destructive: var(--destructive); --color-border: var(--border);
+ --color-input: var(--input); --color-ring: var(--ring);
+ --color-sidebar: var(--sidebar); --color-sidebar-foreground: var(--sidebar-foreground);
+ --color-sidebar-accent: var(--sidebar-accent); --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+ --color-sidebar-border: var(--sidebar-border); --color-sidebar-ring: var(--sidebar-ring);
+ --color-wd-canvas: var(--background); --color-wd-card: var(--card);
+ --color-wd-text: var(--foreground); --color-wd-line: var(--border);
+ --color-wd-ok: light-dark(#176741,#74e2a5);
+ --animate-accordion-down: accordion-down .18s ease-out;
+ --animate-accordion-up: accordion-up .15s ease-in;
+}
+@keyframes accordion-down { from { height:0 } to { height:var(--radix-accordion-content-height) } }
+@keyframes accordion-up { from { height:var(--radix-accordion-content-height) } to { height:0 } }
+@layer base { * { border-color: var(--border) } }
+body { font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif }
+.wd-console { --wd-rule:var(--border); --wd-quiet:var(--muted-foreground); --wd-surface:var(--card) }
+.wd-sidebar { width: 208px; position: sticky; top: 0; height:100dvh; flex:none; border-right:1px solid var(--border) }
+.wd-overview { margin-bottom:16px }
+.wd-update,.wd-status-count,.wd-resources dd { font-variant-numeric: tabular-nums }
+.wd-update { font-size:12px }
+.wd-service-panel { display:flex; flex-direction:column; gap:8px; padding:6px 0 }
+.wd-service-collapse,.wd-resources { margin-top:12px; border-top:1px solid var(--border) }
+.wd-resources { padding-top:10px }
+.wd-service-card { min-height:146px }
+.wd-resource-section { margin:16px 0 24px }
+.wd-mobile-nav { position:fixed; z-index:12; bottom:0; inset-inline:0; border-top:1px solid var(--border); background:var(--card); padding:8px 14px calc(8px + env(safe-area-inset-bottom,0px)) }
+.wd-console .wd-global-action:not(:disabled) { background:light-dark(#fff,#ededf0);color:#202024;border-color:light-dark(#767680,#ededf0) }
+.wd-console .wd-global-action:not(:disabled):hover { background:light-dark(#eeeef1,#d8d8de) }
+.wd-console .wd-global-action:disabled { background:light-dark(#ebebee,#29292d);color:light-dark(#686873,#a0a0aa);border-color:var(--border);opacity:.65 }
+@media(max-width:991px){.wd-page{padding-bottom:calc(72px + env(safe-area-inset-bottom,0px))}.wd-global-action{min-height:44px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}

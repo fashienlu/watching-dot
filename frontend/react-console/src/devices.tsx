@@ -1,6 +1,11 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {record} from './status'
+import {validToken} from './actions'
 import DeviceFiles from './device-files-view'
+import DeviceDiagnostics from './device-diagnostics'
+import DeviceScreenTools from './device-screen-tools'
+import FlipAvTool from './flip-av-tool'
+import {Button,Card,Col,Row,Space,Tag} from './shadcn-controls'
 const devices=[['flip','Flip 2'],['tv','雷鸟电视'],['zte','中兴手机']] as const
 type Id=typeof devices[number][0]
 type Result={online:boolean;android?:string;virtualAvailable?:boolean}
@@ -16,18 +21,30 @@ export default function Devices(){
   if(active.current.has(id))return
   const c=new AbortController();active.current.set(id,c);setStates(s=>({...s,[id]:{loading:true}}))
   try{
-   const r=await fetch('/api/'+id+'/status',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.any([c.signal,AbortSignal.timeout(7000)])})
-   if(!r.ok)throw Error('设备状态未确认（HTTP '+r.status+'）')
-   const result=parse(await r.json());if(!c.signal.aborted)setStates(s=>({...s,[id]:{result}}))
-  }catch(e){if(!c.signal.aborted)setStates(s=>({...s,[id]:{error:e instanceof Error?e.message:'设备状态未确认'}}))}
+
+   const grant=document.querySelector<HTMLMetaElement>('meta[name="console-form"]')?.content??''
+   if(!validToken(grant))throw Error('页面授权已过期，请刷新控制台。')
+   const r=await fetch('/api/'+id+'/reconnect',{method:'POST',body:new URLSearchParams({form_token:grant}),credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.any([c.signal,AbortSignal.timeout(13000)])})
+   const payload:unknown=await r.json().catch(()=>null)
+   if(!r.ok)throw Error(record(payload)&&typeof payload.error==='string'?payload.error:r.status===401||r.status===403?'控制台授权失效，请刷新后再试。':'Big 未能完成重连（HTTP '+r.status+'）。')
+   const result=parse(payload)
+   if(!result.online)throw Error(record(payload)&&typeof payload.reason==='string'?payload.reason:'设备未能建立 ADB 连接。')
+   if(!c.signal.aborted)setStates(s=>({...s,[id]:{result}}))
+  }catch(e){if(!c.signal.aborted)setStates(s=>({...s,[id]:{error:e instanceof Error&&e.name==='TimeoutError'?'Big 在规定时间内未返回重连结果。':e instanceof TypeError?'无法连接 Big 控制台，请检查网络。':e instanceof Error?e.message:'设备重连失败。'}}))}
   finally{if(active.current.get(id)===c)active.current.delete(id)}
  }
- return <section><h1 className="mb-3 text-3xl font-semibold">设备管理</h1><p className="mb-4">点击检查才读取设备状态，不自动取画面，也不接管主屏。</p>
- <div className="grid gap-3 md:grid-cols-3">{devices.map(([id,label])=>{
+ return <section><p className="mb-4">按需检查设备，不自动取画面，也不接管主屏。</p>
+ <Row gutter={[12,12]}>{devices.map(([id,label])=>{
   const state=states[id],r=state?.result
-  return <article key={id} className="rounded-2xl border border-wd-line bg-wd-card p-4"><h2 className="mb-2 text-lg font-semibold">{label}</h2>
-   <p role="status">{state?.loading?'正在检查…':state?.error??(r?r.online?'ADB 已连接':'ADB 未连接':'尚未检查')}</p>
-   {r?.android&&<p>Android {r.android}</p>}{id==='flip'&&r?.virtualAvailable!==undefined&&<p>{r.virtualAvailable?'已配置 Agent-VScreen':'未检测到 Agent-VScreen 配置'}</p>}
-   <button className="mt-2 min-h-11 rounded-lg border border-wd-line px-3 disabled:opacity-50" disabled={state?.loading} onClick={()=>void refresh(id)}>检查 {label}</button><DeviceFiles id={id} label={label}/>
-  </article>})}</div></section>
+  return <Col xs={24} md={12} xl={8} key={id} data-device-tool={id}>
+   <Card title={label} extra={<Tag color={r?.online?'success':state?.error?'error':state?.loading?'processing':'default'}>{state?.loading?'正在重连':state?.error?'连接失败':r?.online?'已连接':'尚未检查'}</Tag>}>
+    {state?.error&&<p role="status">{state.error}</p>}
+    {r?.android&&<p>Android {r.android}</p>}
+    {id==='flip'&&r?.virtualAvailable!==undefined&&<p>{r.virtualAvailable?'已配置 Agent-VScreen':'未检测到 Agent-VScreen 配置'}</p>}
+    <Space wrap><Button aria-label="检查设备" color={r?.online?'green':'default'} variant={r?.online?'solid':'filled'} loading={state?.loading} onClick={()=>void refresh(id)}>检查设备</Button><DeviceDiagnostics id={id} label={label}/></Space>
+    <DeviceScreenTools id={id}/>
+    <DeviceFiles id={id} label={label}/>
+    {id==='flip'&&<FlipAvTool/>}
+   </Card>
+  </Col>})}</Row></section>
 }
