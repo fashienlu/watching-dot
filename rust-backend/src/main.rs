@@ -11,6 +11,7 @@ mod network;
 mod vscreen;
 mod zte_native;
 mod flutter_preview;
+mod react_preview;
 mod resident;
 mod codex_proxy_admin;
 use axum::{
@@ -58,7 +59,7 @@ struct Logout {form_token:String}
 struct ObsAuth {server_port:u16,server_enabled:bool,auth_required:bool,server_password:String}
 struct Attempt { count:u8, until:Instant }
 struct App {
-    scope:network::Scope, root:PathBuf, assets:PathBuf, page:String, auth:Auth, flutter_home:bool,
+    scope:network::Scope, root:PathBuf, assets:PathBuf, page:String, auth:Auth, flutter_home:bool, react_preview:Option<react_preview::ReactPreview>,
     sessions:Mutex<HashMap<String,Instant>>, limits:Mutex<Attempt>,
     login_slot:Mutex<()>, snapshot:RwLock<Value>, ops:Arc<operations::Queue>, devices:devices::DeviceState, virtual_view:vscreen::Virtual,
 }
@@ -155,9 +156,12 @@ fn asset_mime(file:&str)->Option<&'static str>{
     match ext {"js"=>Some("text/javascript; charset=utf-8"),"css"=>Some("text/css; charset=utf-8"),_=>None}
 }
 async fn asset(State(a):State<Shared>,RoutePath(name):RoutePath<String>)->Response{
-    let Some(mime)=asset_mime(&name)else{return StatusCode::NOT_FOUND.into_response()};
-    let Ok(path)=tokio::fs::canonicalize(a.assets.join(&name)).await else{return StatusCode::NOT_FOUND.into_response()};
-    if !path.starts_with(&a.assets)||path.parent()!=Some(a.assets.as_path()){return StatusCode::NOT_FOUND.into_response()}
+    read_ui_asset(&a.assets,&name).await
+}
+async fn read_ui_asset(assets:&Path,name:&str)->Response{
+    let Some(mime)=asset_mime(name)else{return StatusCode::NOT_FOUND.into_response()};
+    let Ok(path)=tokio::fs::canonicalize(assets.join(name)).await else{return StatusCode::NOT_FOUND.into_response()};
+    if !path.starts_with(assets)||path.parent()!=Some(assets){return StatusCode::NOT_FOUND.into_response()}
     let Ok(meta)=tokio::fs::metadata(&path).await else{return StatusCode::NOT_FOUND.into_response()};
     if !meta.is_file()||meta.len()>8_000_000{return StatusCode::NOT_FOUND.into_response()}
     match tokio::fs::read(path).await{
@@ -276,6 +280,8 @@ async fn collect(root:&Path)->Value{
 fn router(a:Shared)->Router{
     Router::new()
         .route("/",get(home)).route("/login",post(login)).route("/logout",post(logout))
+        .route("/react/",get(react_preview::page))
+        .route("/react/assets/{name}",get(react_preview::asset))
         .route("/flutter-preview/",get(flutter_preview::home))
         .route("/flutter-preview/{*name}",get(flutter_preview::asset))
         .route("/api/codex-proxy/admin",get(codex_proxy_admin::status))
@@ -322,13 +328,16 @@ async fn main()->Result<(),Box<dyn Error+Send+Sync>>{
     let auth_file=auth_override.filter(|_|!windows).unwrap_or_else(||root.join("data/auth.json"));
     let auth:Auth=read_json(&auth_file)?;
     if auth.username.is_empty()||auth.salt.is_empty()||hex::decode(&auth.hash)?.len()!=64{return Err("Invalid account file".into())}
+    let want_react=std::env::args().skip(5).any(|arg|arg=="--react-preview");
+    if want_react&&(windows||simulated){return Err("React preview requires ordinary loopback mode".into())}
+    let react_preview=if want_react{Some(react_preview::load(&root)?)}else{None};
     let ui=root.join(if production{"frontend/.zte-candidate"}else{"frontend/dist"});
     let assets=std::fs::canonicalize(ui.join("assets"))?;
     let page=std::fs::read_to_string(ui.join("index.html"))?;
     if !page.contains("{{FORM_TOKEN}}")||!page.contains("data-view=\"dashboard\""){return Err("Invalid Vue build".into())}
     let ops=if windows{operations::Queue::for_windows(root.clone())}else{operations::Queue::new(simulated)};
     let scope=network::Scope{port:if production{18446}else{PORT},private:production};
-    let a=Arc::new(App {scope,root,assets,page,auth,flutter_home,sessions:Mutex::new(HashMap::new()),
+    let a=Arc::new(App {scope,root,assets,page,auth,flutter_home,react_preview,sessions:Mutex::new(HashMap::new()),
         limits:Mutex::new(Attempt{count:0,until:Instant::now()}),login_slot:Mutex::new(()),
         snapshot:RwLock::new(json!({"at":null,"services":[],"controls":[]})),ops:Arc::new(ops),devices:devices::DeviceState::default(),virtual_view:vscreen::Virtual::default()});
     let bg=a.clone();
