@@ -23,3 +23,7 @@ Watching Dot 的后端使用 Rust。Web（React）和 Windows（Electron + React
 - [Rust 后端](rust-backend/) · [React Web 源码](frontend/react-console/)
 
 面向私网与受信设备部署；仓库不包含真实账号、密钥、设备凭据、通知内容或录像。
+
+## 项目图标
+
+[Watching Dot 统一图标与跨端资源](assets/brand/README.md)

@@ -3,7 +3,7 @@ import React,{useEffect,useRef,useState,lazy,Suspense} from 'react'
 import {createRoot} from 'react-dom/client'
 import {SidebarProvider,Sidebar,SidebarHeader,SidebarContent,SidebarGroup,SidebarGroupContent,SidebarFooter,SidebarMenu,SidebarMenuItem,SidebarMenuButton,SidebarInset} from './components/ui/sidebar'
 import {Alert,Badge,Button,Col,Collapse,Descriptions,Empty,Flex,List,Modal,Row,Segmented,Space,Spin,Tag,Typography,ProCard} from './shadcn-controls'
-import {PanelsTopLeft as AppstoreOutlined,Server as CloudServerOutlined,RotateCw as ReloadOutlined,Wrench as ToolOutlined} from 'lucide-react'
+import {PanelsTopLeft as AppstoreOutlined,RotateCw as ReloadOutlined,Wrench as ToolOutlined} from 'lucide-react'
 import {loadStatus,type Action,type Snapshot} from './status'
 import {actionAllowed,nativeCameraControl,submitAction,validToken} from './actions'
 import './theme.css'
@@ -110,7 +110,7 @@ function App(){
  }
  return <SidebarProvider className={dark?'wd-console dark':'wd-console'} defaultOpen={!compact}>
  {!compact&&<Sidebar collapsible="none" className="wd-sidebar">
- <SidebarHeader className="h-16 justify-center px-4"><div className="flex items-center gap-2 font-semibold"><CloudServerOutlined size={18} aria-hidden/>Watching Dot</div></SidebarHeader>
+ <SidebarHeader className="h-16 justify-center px-4"><div className="flex items-center gap-2 font-semibold"><img src={import.meta.env.BASE_URL + "watchdog-icon.svg"} width={22} height={22} alt="" />Watching Dot</div></SidebarHeader>
  <SidebarContent><SidebarGroup><SidebarGroupContent><SidebarMenu>
  {([{id:'services',label:'服务',Icon:AppstoreOutlined},{id:'devices',label:'工具',Icon:ToolOutlined}] as const).map(({id,label,Icon})=>
   <SidebarMenuItem key={id}><SidebarMenuButton asChild isActive={navPage===id}><a href={id==='devices'?'#tools':'#services'} aria-current={navPage===id?'page':undefined} aria-disabled={!!pending} onClick={e=>{e.preventDefault();navigate(id)}}><Icon aria-hidden/><span>{label}</span></a></SidebarMenuButton></SidebarMenuItem>)}
