@@ -1,0 +1,22 @@
+diff --git a/App.tsx b/App.tsx
+index 5db3350..f49c89c 100644
+--- a/App.tsx
++++ b/App.tsx
+@@ -1 +1,2 @@
++import {Navigation} from './Navigation';
+ import React from 'react';
+@@ -277,4 +278,2 @@ function Console() {
+     {!setup && sync?.paired===true && autoStatus==='offline' && <Text style={[styles.caption,muted]}>暂时离线，会自动重试</Text>}</View>
+-    {!setup && button('刷新',() => {if(!automaticBusy.current) void act('pull');},usable && sync?.paired===true)}
+-    {button(setup?'返回聊天':'设置',() => {setInfo(null);setSetup(!setup);},true)}
+   </View>;
+@@ -299,2 +298,4 @@ function Console() {
+         </>}
++      <Navigation dark={dark} setup={setup} select={next=>{if(next!==setup){setInfo(null);setSetup(next)}}}
++        refresh={button('刷新',() => {if(!automaticBusy.current) void act('pull');},!setup && usable && sync?.paired===true)}/>
+     </View>
+@@ -316,3 +317,3 @@ const styles=StyleSheet.create({
+   rule:{borderTopWidth:StyleSheet.hairlineWidth,paddingTop:8,gap:4},
+-  button:{flexShrink:1,minWidth:48,minHeight:48,maxWidth:'100%',paddingHorizontal:14,paddingVertical:10,borderRadius:10,borderWidth:1,alignItems:'center',justifyContent:'center',overflow:'hidden'},
++  button:{flexShrink:1,minWidth:48,minHeight:48,maxWidth:'100%',paddingHorizontal:14,paddingVertical:10,borderRadius:26,borderWidth:1,alignItems:'center',justifyContent:'center',overflow:'hidden'},
+   buttonText:{fontSize:16,fontWeight:'600',textAlign:'center'},help:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center'},glyph:{fontSize:22},

@@ -3,3 +3,5 @@
 *.vbs text eol=crlf
 *.rs text eol=lf
 *.vue text eol=lf
+
+android-overlay/*.patch text eol=lf

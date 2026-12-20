@@ -3,7 +3,7 @@ import React,{useEffect,useRef,useState,lazy,Suspense} from 'react'
 import {createRoot} from 'react-dom/client'
 import {SidebarProvider,Sidebar,SidebarHeader,SidebarContent,SidebarGroup,SidebarGroupContent,SidebarFooter,SidebarMenu,SidebarMenuItem,SidebarMenuButton,SidebarInset} from './components/ui/sidebar'
 import {Alert,Badge,Button,Col,Collapse,Descriptions,Empty,Flex,List,Modal,Row,Segmented,Space,Spin,Tag,Typography,ProCard} from './shadcn-controls'
-import {PanelsTopLeft as AppstoreOutlined,Server as CloudServerOutlined,RotateCw as ReloadOutlined,Wrench as ToolOutlined} from 'lucide-react'
+import {PanelsTopLeft as AppstoreOutlined,Menu as MenuIcon,RotateCw as ReloadOutlined,Wrench as ToolOutlined} from 'lucide-react'
 import {loadStatus,type Action,type Snapshot} from './status'
 import {actionAllowed,nativeCameraControl,submitAction,validToken} from './actions'
 import './theme.css'
@@ -40,9 +40,17 @@ function App(){
  }
  const [expandedMedia,setExpandedMedia]=useState<"camera"|"desktop">()
  const [dark,setDark]=useState(()=>matchMedia('(prefers-color-scheme: dark)').matches)
+ const [drawer,setDrawer]=useState(false)
  const [compact,setCompact]=useState(()=>matchMedia('(max-width: 991px)').matches)
  useEffect(()=>{const mq=matchMedia('(max-width: 991px)');const sync=()=>setCompact(mq.matches);mq.addEventListener('change',sync);return()=>mq.removeEventListener('change',sync)},[])
  useEffect(()=>{const m=matchMedia('(prefers-color-scheme: dark)');const f=()=>setDark(m.matches);m.addEventListener('change',f);return()=>m.removeEventListener('change',f)},[])
+ useEffect(()=>{setDrawer(false)},[compact])
+ useEffect(()=>{
+   if(!compact||!drawer)return
+   const close=(e:KeyboardEvent)=>{if(e.key==="Escape"){setDrawer(false);document.querySelector<HTMLButtonElement>(".wd-toggle")?.focus()}}
+   window.addEventListener("keydown",close)
+   return ()=>window.removeEventListener("keydown",close)
+ },[compact,drawer])
  const [data,setData]=useState<Snapshot>()
  const [error,setError]=useState('')
  const [refresh,setRefresh]=useState(0)
@@ -91,7 +99,7 @@ function App(){
  const cards=serviceCards(data?.services??[])
  const resources=useServiceResources(page!=="devices"&&!!data)
  const navPage=page==="devices"?"devices":"services"
- function navigate(next:"devices"|"services"){if(!pending){setPage(next);window.scrollTo(0,0)}}
+ function navigate(next:"devices"|"services"){if(!pending){setDrawer(false);setPage(next);window.scrollTo(0,0)}}
  const statusCounts=cards.reduce((acc,{s})=>{acc[stateText(s).tone]++;return acc},{ok:0,error:0,muted:0})
  function controlReason(s:Service){
   if(!canControl)return '缺少操作校验，请刷新控制台。'
@@ -109,14 +117,16 @@ function App(){
   })}</Space></>
  }
  return <SidebarProvider className={dark?'wd-console dark':'wd-console'} defaultOpen={!compact}>
- {!compact&&<Sidebar collapsible="none" className="wd-sidebar">
- <SidebarHeader className="h-16 justify-center px-4"><div className="flex items-center gap-2 font-semibold"><CloudServerOutlined size={18} aria-hidden/>Watching Dot</div></SidebarHeader>
+ <button className="wd-toggle" aria-label="菜单" aria-expanded={compact?drawer:!drawer} onClick={()=>setDrawer(!drawer)}><MenuIcon/></button>
+ {compact&&drawer&&<button className="wd-scrim" aria-label="关闭菜单" onClick={()=>setDrawer(false)}/>}
+ <Sidebar collapsible="none" className={drawer?"wd-sidebar wd-shift":"wd-sidebar"} inert={compact?!drawer:drawer}>
+ <SidebarHeader className="h-16 justify-center px-4"><div className="flex items-center gap-2 font-semibold"><img src={import.meta.env.BASE_URL+"assets/watchdog-icon.svg"} width="28" height="28" alt=""/>Watching Dot</div></SidebarHeader>
  <SidebarContent><SidebarGroup><SidebarGroupContent><SidebarMenu>
  {([{id:'services',label:'服务',Icon:AppstoreOutlined},{id:'devices',label:'工具',Icon:ToolOutlined}] as const).map(({id,label,Icon})=>
   <SidebarMenuItem key={id}><SidebarMenuButton asChild isActive={navPage===id}><a href={id==='devices'?'#tools':'#services'} aria-current={navPage===id?'page':undefined} aria-disabled={!!pending} onClick={e=>{e.preventDefault();navigate(id)}}><Icon aria-hidden/><span>{label}</span></a></SidebarMenuButton></SidebarMenuItem>)}
- </SidebarMenu></SidebarGroupContent></SidebarGroup></SidebarContent><SidebarFooter className="border-t p-4 text-xs text-muted-foreground">Big 控制台</SidebarFooter></Sidebar>}
- <SidebarInset className="wd-page min-w-0 px-4 pt-4 md:px-6 md:pt-6">
- <header className="mb-4 flex flex-wrap items-start justify-between gap-2"><div><h1 className="text-xl font-semibold tracking-tight md:text-2xl">{page==="devices"?"设备工具":"服务总览"}</h1>{!compact&&<p className="text-sm text-muted-foreground">{page==="devices"?"屏幕、ADB 和文件":"Big 上的服务与资源"}</p>}</div>{page!=="devices"&&<Button icon={<ReloadOutlined/>} onClick={()=>setRefresh(v=>v+1)}>{compact?"刷新":"刷新状态"}</Button>}</header>
+ </SidebarMenu></SidebarGroupContent></SidebarGroup></SidebarContent><SidebarFooter className="border-t p-4 text-xs text-muted-foreground">Big 控制台</SidebarFooter></Sidebar>
+ <SidebarInset inert={compact&&drawer} className="wd-page min-w-0 px-4 pt-4 md:px-6 md:pt-6">
+ <header className="mb-4 flex flex-wrap items-start justify-between gap-2"><div><h1 className="text-xl font-semibold tracking-tight md:text-2xl">{page==="devices"?"设备工具":"服务总览"}</h1>{!compact&&<p className="text-sm text-muted-foreground">{page==="devices"?"屏幕、ADB 和文件":"Big 上的服务与资源"}</p>}</div><Button aria-hidden={page==="devices"} disabled={page==="devices"} className="wd-refresh" icon={<ReloadOutlined/>} onClick={()=>setRefresh(v=>v+1)}>{compact?"刷新":"刷新状态"}</Button></header>
  {compact&&<nav className="wd-mobile-nav" aria-label="手机控制台导航"><Segmented block size="large" value={navPage}
   options={[{label:"服务",value:"services",icon:<AppstoreOutlined/>},{label:"工具",value:"devices",icon:<ToolOutlined/>}]} disabled={!!pending} onChange={navigate}/></nav>}
  {page==="devices"?<Devices/>:<>
