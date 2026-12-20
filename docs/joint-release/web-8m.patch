@@ -1,0 +1,214 @@
+diff --git a/src/main.tsx b/src/main.tsx
+index 7e2e743..8edef40 100644
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -1 +1,2 @@
++import {Tooltip,TooltipContent,TooltipTrigger} from './components/ui/tooltip'
+ /// <reference types="vite/client" />
+@@ -5,3 +6,3 @@ import {SidebarProvider,Sidebar,SidebarHeader,SidebarContent,SidebarGroup,Sideba
+ import {Alert,Badge,Button,Col,Collapse,Descriptions,Empty,Flex,List,Modal,Row,Segmented,Space,Spin,Tag,Typography,ProCard} from './shadcn-controls'
+-import {PanelsTopLeft as AppstoreOutlined,RotateCw as ReloadOutlined,Wrench as ToolOutlined} from 'lucide-react'
++import {PanelsTopLeft as AppstoreOutlined,Menu as MenuIcon,RotateCw as ReloadOutlined,Wrench as ToolOutlined} from 'lucide-react'
+ import {loadStatus,type Action,type Snapshot} from './status'
+@@ -42,2 +43,3 @@ function App(){
+  const [dark,setDark]=useState(()=>matchMedia('(prefers-color-scheme: dark)').matches)
++ const [drawer,setDrawer]=useState(false)
+  const [compact,setCompact]=useState(()=>matchMedia('(max-width: 991px)').matches)
+@@ -45,2 +47,9 @@ function App(){
+  useEffect(()=>{const m=matchMedia('(prefers-color-scheme: dark)');const f=()=>setDark(m.matches);m.addEventListener('change',f);return()=>m.removeEventListener('change',f)},[])
++ useEffect(()=>{setDrawer(false)},[compact])
++ useEffect(()=>{
++   if(!compact||!drawer)return
++   const close=(e:KeyboardEvent)=>{if(e.key==="Escape"){setDrawer(false);document.querySelector<HTMLButtonElement>(".wd-toggle")?.focus()}}
++   window.addEventListener("keydown",close)
++   return ()=>window.removeEventListener("keydown",close)
++ },[compact,drawer])
+  const [data,setData]=useState<Snapshot>()
+@@ -50,2 +59,8 @@ function App(){
+  const [receipt,setReceipt]=useState('')
++ const [toast,setToast]=useState<{message:string}>()
++ useEffect(()=>{
++  if(!toast)return
++  const timer=window.setTimeout(()=>setToast(undefined),3200)
++  return ()=>window.clearTimeout(timer)
++ },[toast])
+  const [confirm,setConfirm]=useState<{id:string;name:string;action:Action}>()
+@@ -66,3 +81,3 @@ function App(){
+   const stop=new AbortController()
+-  actionRun.current=stop;setPending(id);setReceipt('');setConfirm(undefined)
++  actionRun.current=stop;setPending(id);setReceipt('');setToast(undefined);setConfirm(undefined)
+   try{
+@@ -80,3 +95,3 @@ function App(){
+     if(o.id!==id||o.action!==action||o.at<at)throw new Error('未能确认本次操作；未自动重试')
+-    if(o.state==='done'){setReceipt(labels[action]+'已确认');return}
++    if(o.state==='done'){setToast({message:labels[action]+'已确认'});return}
+     if(o.state==='error')throw new Error(labels[action]+'未成功；请检查服务状态')
+@@ -93,3 +108,3 @@ function App(){
+  const navPage=page==="devices"?"devices":"services"
+- function navigate(next:"devices"|"services"){if(!pending){setPage(next);window.scrollTo(0,0)}}
++ function navigate(next:"devices"|"services"){if(!pending){setDrawer(false);setPage(next);window.scrollTo(0,0)}}
+  const statusCounts=cards.reduce((acc,{s})=>{acc[stateText(s).tone]++;return acc},{ok:0,error:0,muted:0})
+@@ -117,4 +132,6 @@ function App(){
+  return <SidebarProvider className={dark?'wd-console dark':'wd-console'} defaultOpen={!compact}>
+- {!compact&&<Sidebar collapsible="none" className="wd-sidebar">
+- <SidebarHeader className="h-16 justify-center px-4"><div className="flex items-center gap-2 font-semibold"><img src={import.meta.env.BASE_URL + "assets/watchdog-icon.svg"} width={22} height={22} alt="" />Watching Dot</div></SidebarHeader>
++ <Tooltip><TooltipTrigger asChild><button className="wd-toggle" aria-label="菜单" aria-expanded={compact?drawer:!drawer} onClick={()=>setDrawer(!drawer)}><MenuIcon/></button></TooltipTrigger><TooltipContent side="right">{(compact?drawer:!drawer)?"收起侧栏":"展开侧栏"}</TooltipContent></Tooltip>
++ {compact&&drawer&&<button className="wd-scrim" aria-label="关闭菜单" onClick={()=>setDrawer(false)}/>}
++ <Sidebar collapsible="none" className={drawer?"wd-sidebar wd-shift":"wd-sidebar"} inert={compact?!drawer:drawer}>
++ <SidebarHeader className="h-16 justify-center px-4"><div className="flex items-center gap-2 font-semibold"><img src={import.meta.env.BASE_URL + "assets/watchdog-icon.svg"} width={28} height={28} alt="" />Watching Dot</div></SidebarHeader>
+  <SidebarContent><SidebarGroup><SidebarGroupContent><SidebarMenu>
+@@ -122,5 +139,5 @@ function App(){
+   <SidebarMenuItem key={id}><SidebarMenuButton asChild isActive={navPage===id}><a href={id==='devices'?'#tools':'#services'} aria-current={navPage===id?'page':undefined} aria-disabled={!!pending} onClick={e=>{e.preventDefault();navigate(id)}}><Icon aria-hidden/><span>{label}</span></a></SidebarMenuButton></SidebarMenuItem>)}
+- </SidebarMenu></SidebarGroupContent></SidebarGroup></SidebarContent><SidebarFooter className="border-t p-4 text-xs text-muted-foreground">Big 控制台</SidebarFooter></Sidebar>}
+- <SidebarInset className="wd-page min-w-0 px-4 pt-4 md:px-6 md:pt-6">
+- <header className="mb-4 flex flex-wrap items-start justify-between gap-2"><div><h1 className="text-xl font-semibold tracking-tight md:text-2xl">{page==="devices"?"设备工具":"服务总览"}</h1>{!compact&&<p className="text-sm text-muted-foreground">{page==="devices"?"屏幕、ADB 和文件":"Big 上的服务与资源"}</p>}</div>{page!=="devices"&&<Button icon={<ReloadOutlined/>} onClick={()=>setRefresh(v=>v+1)}>{compact?"刷新":"刷新状态"}</Button>}</header>
++ </SidebarMenu></SidebarGroupContent></SidebarGroup></SidebarContent><SidebarFooter className="border-t p-4 text-xs text-muted-foreground">Big 控制台</SidebarFooter></Sidebar>
++ <SidebarInset inert={compact&&drawer} className="wd-page min-w-0 px-4 pt-4 md:px-6 md:pt-6">
++ <header className="mb-4 flex flex-wrap items-start justify-between gap-2"><div><h1 className="text-xl font-semibold tracking-tight md:text-2xl">{page==="devices"?"设备工具":"服务总览"}</h1>{!compact&&<p className="text-sm text-muted-foreground">{page==="devices"?"屏幕、ADB 和文件":"Big 上的服务与资源"}</p>}</div><Button aria-hidden={page==="devices"} disabled={page==="devices"} className="wd-refresh" icon={<ReloadOutlined/>} onClick={()=>setRefresh(v=>v+1)}>{compact?"刷新":"刷新状态"}</Button></header>
+  {compact&&<nav className="wd-mobile-nav" aria-label="手机控制台导航"><Segmented block size="large" value={navPage}
+@@ -129,3 +146,4 @@ function App(){
+  {data&&!canControl&&<Alert className="mb-3" message="当前页面无法核验操作，请刷新控制台。" type="warning" showIcon/>}
+- {receipt&&<Alert className="mb-3" message={receipt} type="info" showIcon/>}
++ {receipt&&<Alert role="alert" className="mb-3" message={receipt} type="warning" showIcon/>}
++ {toast&&<div role="status" aria-live="polite" className="wd-toast">{toast.message}</div>}
+  {confirm&&<Modal open title="确认服务操作" okText={labels[confirm.action]} cancelText="取消" onCancel={()=>setConfirm(undefined)} onOk={()=>void run(confirm.id,confirm.action)}><p>确认{labels[confirm.action]}「{confirm.name}」？</p></Modal>}
+diff --git a/src/resources.tsx b/src/resources.tsx
+index 2e7eaf1..886236f 100644
+--- a/src/resources.tsx
++++ b/src/resources.tsx
+@@ -31,3 +31,3 @@ export default function Resources(){
+   const unit=metric==='memMiB'||metric==='vramMiB'?' MiB':metric==='cpu'||metric==='gpu'?'%':' KiB/s'
+-  c.setOption({animation:false,textStyle:{color:getComputedStyle(view.current!).color},grid:{top:50,left:65,right:24,bottom:30},legend:{type:'scroll',textStyle:{color:getComputedStyle(view.current!).color}},tooltip:{trigger:'axis',renderMode:'richText',valueFormatter:(v:unknown)=>String(v)+unit},xAxis:{type:'time'},yAxis:{type:'value',min:0,axisLabel:{formatter:'{value}'+unit}},series:keys.map(id=>({id,name:id==='__other__'?'其他':history.labels[id],type:'line',showSymbol:false,connectNulls:false,data:history.points.map(p=>[p.t,metric==='cpu'?g.value(p,id):p.v[id]??null])}))},true)
++  c.setOption({animation:false,textStyle:{color:getComputedStyle(view.current!).color},grid:{top:50,left:65,right:24,bottom:30},legend:{top:4,bottom:'auto',type:'scroll',textStyle:{color:getComputedStyle(view.current!).color}},tooltip:{trigger:'axis',renderMode:'richText',valueFormatter:(v:unknown)=>String(v)+unit},xAxis:{type:'time',axisLabel:{hideOverlap:true,color:getComputedStyle(view.current!).color}},yAxis:{type:'value',min:0,axisLabel:{color:getComputedStyle(view.current!).color,formatter:'{value}'+unit}},series:keys.map(id=>({id,name:id==='__other__'?'其他':history.labels[id],type:'line',showSymbol:false,connectNulls:false,data:history.points.map(p=>[p.t,metric==='cpu'?g.value(p,id):p.v[id]??null])}))},true)
+  },[history,metric,threshold])
+diff --git a/src/theme.css b/src/theme.css
+index b7d816c..065a083 100644
+--- a/src/theme.css
++++ b/src/theme.css
+@@ -81 +81,50 @@ body { font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-ser
+ .wd-console .wd-global-action:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
++
++.wd-toggle,.wd-console .wd-refresh {
++  display:grid; place-items:center; min-height:46px; min-width:46px;
++  background:var(--card); border:1px solid var(--border); border-radius:99px;
++  box-shadow:0 4px 15px #07163514;
++}
++.wd-toggle {position:fixed;top:12px;left:12px;z-index:25}
++.wd-sidebar {position:fixed;left:0;z-index:22;padding-top:60px;background:var(--card);
++  transition:transform 220ms cubic-bezier(.2,.75,.25,1)}
++.wd-sidebar.wd-shift {transform:translateX(-100%)}
++.wd-page {margin-left:208px}
++.wd-sidebar.wd-shift + .wd-page {margin-left:0;padding-left:74px}
++.wd-console .wd-refresh {display:inline-flex;animation:wd-rise 180ms ease-out}
++.wd-scrim {position:fixed;inset:0;background:#08142a66;z-index:21}
++@keyframes wd-rise {from{opacity:0;transform:translateY(8px)}}
++@media(max-width:991px){
++  .wd-page,.wd-sidebar.wd-shift + .wd-page {margin-left:0;padding:18px 14px calc(104px + env(safe-area-inset-bottom))}
++  .wd-page>header {padding-left:58px;min-height:46px}
++  .wd-sidebar {transform:translateX(-100%)}
++  .wd-sidebar.wd-shift {transform:none}
++  .wd-mobile-nav {inset-inline:0;margin:auto;bottom:calc(12px + env(safe-area-inset-bottom));width:min(64vw,290px);
++    border:1px solid var(--border);border-radius:99px;padding:5px;box-shadow:0 6px 22px #07163520;animation:wd-rise 200ms ease-out}
++  .wd-mobile-nav [role=tablist]{background:transparent;padding:0}
++  .wd-mobile-nav [role=tab]{min-height:46px;border-radius:99px}
++  .wd-mobile-nav [role=tab][aria-selected=true]{background:#dfedff;color:#16213a}
++  .dark .wd-mobile-nav [role=tab][aria-selected=true]{background:#354969;color:#f5f7ff}
++  .wd-console .wd-refresh {position:fixed;right:10px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:13;width:46px;padding:0;font-size:0;gap:0}
++  @supports(backdrop-filter:blur(8px)){
++    .wd-mobile-nav {background:color-mix(in srgb,var(--card) 89%,transparent);backdrop-filter:blur(8px)}
++  }
++}
++@media(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
++  .wd-sidebar,.wd-mobile-nav,.wd-console .wd-refresh,.wd-mobile-nav * {transition:none;animation:none}
++  .wd-mobile-nav {background:var(--card);backdrop-filter:none}
++}
++.wd-console .wd-refresh {transition:opacity 170ms,transform 170ms,visibility 170ms}
++.wd-console .wd-refresh[aria-hidden=true] {opacity:0;visibility:hidden;transform:translateY(8px);pointer-events:none}
++@media(max-width:991px){
++  .wd-mobile-nav {width:min(calc(100% - 132px),290px)}
++  .wd-mobile-nav [data-slot=tabs-list] {height:auto}
++  .wd-mobile-nav [data-slot=tabs-trigger] {min-height:46px;padding-inline:6px}
++  .wd-console .wd-refresh {bottom:calc(18px + env(safe-area-inset-bottom))}
++}
++@media(prefers-reduced-motion:reduce){.wd-console .wd-refresh{transition:none}}
++@media(max-width:991px){.wd-toggle[aria-expanded=false]{position:absolute}}
++.wd-sidebar img{border-radius:7px}
++@media(max-width:991px){html{scroll-padding-bottom:calc(90px + env(safe-area-inset-bottom))}}
++
++.wd-toast {position:fixed;z-index:30;bottom:calc(90px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:10px 18px;max-width:85vw;border-radius:22px;color:var(--background);background:var(--foreground);box-shadow:0 4px 18px #07163522;pointer-events:none}
+diff --git a/public/assets/watchdog-icon.svg b/public/assets/watchdog-icon.svg
+index 9f02d71..63f239f 100644
+--- a/public/assets/watchdog-icon.svg
++++ b/public/assets/watchdog-icon.svg
+@@ -1,6 +1,6 @@
+-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-labelledby="title">
+-  <title id="title">Watching Dot</title>
+-  <rect width="100" height="100" rx="26" fill="#14161A"/>
+-  <path d="M22 45H30L40 66L51 44L62 66L74 41" fill="none" stroke="#FAFAFA" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+-  <circle cx="77" cy="30" r="4.8" fill="#43E5A5"/>
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
++  <path fill="#FFFFFF" d="M0 0H100V100H0Z"/>
++  <path fill="#174DBA" d="M8 50C28 12 72 12 92 50C72 88 28 88 8 50Z"/>
++  <path fill="#FFFFFF" d="M21 50C35 27 65 27 79 50C65 73 35 73 21 50Z"/>
++  <path fill="#00A57D" d="M38 50A12 12 0 1 0 62 50A12 12 0 1 0 38 50Z"/>
+ </svg>
+diff --git a/src/shadcn-controls.tsx b/src/shadcn-controls.tsx
+index 48aab55..0cd11d4 100644
+--- a/src/shadcn-controls.tsx
++++ b/src/shadcn-controls.tsx
+@@ -1 +1,2 @@
++import {Popover} from 'radix-ui'
+ import {useEffect,useState, type ComponentProps,type CSSProperties,type ReactNode,type ReactElement} from 'react'
+@@ -67,3 +68,3 @@ export function Modal({open,title,children,footer,onCancel,onOk,confirmLoading,o
+ }
+-export function Popconfirm({children,title,description,okText='确定',cancelText='取消',onConfirm}: {children:ReactElement;title:ReactNode;description?:ReactNode;okText?:string;cancelText?:string;onConfirm:()=>unknown}){
++export function ConfirmModal({children,title,description,okText='确定',cancelText='取消',onConfirm}: {children:ReactElement;title:ReactNode;description?:ReactNode;okText?:string;cancelText?:string;onConfirm:()=>unknown}){
+  const [open,setOpen]=useState(false);const [busy,setBusy]=useState(false)
+@@ -104 +105,17 @@ export function Table<R>({dataSource=[],columns=[],rowKey,loading,pagination}: {
+ export const Grid={useBreakpoint:()=>{const [md,set]=useState(()=>matchMedia('(min-width:768px)').matches);useEffect(()=>{const q=matchMedia('(min-width:768px)');const f=()=>set(q.matches);q.addEventListener('change',f);return()=>q.removeEventListener('change',f)},[]);return {md}}}
++
++export function Popconfirm({children,title,description,okText='确定',cancelText='取消',onConfirm}:Parameters<typeof ConfirmModal>[0]){
++ const [open,setOpen]=useState(false)
++ const [busy,setBusy]=useState(false)
++ return <Popover.Root open={open} onOpenChange={v=>{if(!busy)setOpen(v)}}>
++  <Popover.Trigger asChild>{children}</Popover.Trigger>
++  <Popover.Portal><Popover.Content aria-label={typeof title==='string'?title:'确认操作'} sideOffset={6} collisionPadding={12}
++    className="z-[60] max-w-[min(18rem,90vw)] rounded-2xl border bg-popover p-4 text-popover-foreground shadow-lg">
++   <strong>{title}</strong><p className="my-2 text-sm">{description}</p>
++   <div className="flex justify-end gap-2">
++    <Button disabled={busy} onClick={()=>setOpen(false)}>{cancelText}</Button>
++    <Button type="primary" loading={busy} onClick={async()=>{setBusy(true);try{await onConfirm();setOpen(false)}finally{setBusy(false)}}}>{okText}</Button>
++   </div>
++  </Popover.Content></Popover.Portal>
++ </Popover.Root>
++}
+diff --git a/src/codex-proxy.tsx b/src/codex-proxy.tsx
+index 647b5f2..4100a1e 100644
+--- a/src/codex-proxy.tsx
++++ b/src/codex-proxy.tsx
+@@ -1,3 +1,3 @@
+ import React,{useCallback,useEffect,useRef,useState} from 'react'
+-import {Alert,Button,Collapse,Descriptions,Flex,Input,List,Modal,Popconfirm,Select,Space,Tabs,Tag,Typography} from './shadcn-controls'
++import {Alert,Button,Collapse,Descriptions,Flex,Input,List,Modal,ConfirmModal,Select,Space,Tabs,Tag,Typography} from './shadcn-controls'
+ import {callableModels,ingresses,inventoryCheckedAt,management,protocolLabels,requestRoutes,type Protocol} from './codex-proxy-inventory'
+@@ -184,3 +184,3 @@ export default function CodexProxyPanel(){
+        {!key.revealable&&<Typography.Text type="secondary">没有可恢复的原值</Typography.Text>}
+-       {!key.revokedAt&&<Popconfirm title="撤销这个 Key？" description="使用它的客户端将无法再调用，历史计数保留。" okText="撤销" cancelText="取消" onConfirm={()=>mutate('/revoke-key',{id:key.id})}><Button size="small" danger disabled={busy}>撤销</Button></Popconfirm>}
++       {!key.revokedAt&&<ConfirmModal title="撤销这个 Key？" description="使用它的客户端将无法再调用，历史计数保留。" okText="撤销" cancelText="取消" onConfirm={()=>mutate('/revoke-key',{id:key.id})}><Button size="small" danger disabled={busy}>撤销</Button></ConfirmModal>}
+       </Flex>
+diff --git a/src/device-screen-tools.tsx b/src/device-screen-tools.tsx
+index 019a545..33dd0d0 100644
+--- a/src/device-screen-tools.tsx
++++ b/src/device-screen-tools.tsx
+@@ -1,3 +1,3 @@
+ import React,{useEffect,useRef,useState} from 'react'
+-import {Alert,Button,Popconfirm,Select,Space,Tag,Typography} from './shadcn-controls'
++import {Alert,Button,ConfirmModal,Select,Space,Tag,Typography} from './shadcn-controls'
+ import {record} from './status'
+@@ -54,4 +54,4 @@ function Physical({id}:{id:Id}){
+    {expires>0?<><Button loading={loading} onClick={()=>void action('frame')}>刷新画面</Button><Button disabled={loading} onClick={()=>void action('close')}>关闭画面</Button></>:
+-    <Popconfirm title="允许读取设备主屏幕？" description={id==='flip'?'只查看，不操作手机。授权 60 秒。':'只查看，不操作设备。授权 90 秒。'} okText="查看" cancelText="取消" onConfirm={()=>action('open')}>
+-    <Button loading={loading}>查看屏幕</Button></Popconfirm>}
++    <ConfirmModal title="允许读取设备主屏幕？" description={id==='flip'?'只查看，不操作手机。授权 60 秒。':'只查看，不操作设备。授权 90 秒。'} okText="查看" cancelText="取消" onConfirm={()=>action('open')}>
++    <Button loading={loading}>查看屏幕</Button></ConfirmModal>}
+   </Space>
