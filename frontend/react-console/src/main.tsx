@@ -37,7 +37,7 @@ function App(){
  function setCardOpen(id:string,open:boolean){
   setOpenCards(items=>open?[...new Set([...items,id])]:items.filter(key=>key!==id))
   if(!open){
-   if(id==='receiver'&&page==='messages')setPage('services')
+   if(id==='receiver'&&(page==='messages'||page==='history'))setPage('services')
    if(id==='obs-camera'&&expandedMedia==='camera'||id==='obs-desktop'&&expandedMedia==='desktop')setExpandedMedia(undefined)
   }
  }
@@ -171,7 +171,7 @@ function App(){
   items={[{key:s.id,label:s.id==='codex-proxy'?'代理用量、Key 与明细':s.id==='receiver'?'消息与通知设置':'服务参数与资源',children:<div aria-label={s.name+'详情'}>
   {(s.detail||s.label||s.id==="receiver"||s.id==="codex-proxy"||s.id==="webdav"||mounts.length>0||s.id==="obs-camera"||s.id==="obs-desktop"||children.length>0)&&<div className="wd-service-panel" aria-label={s.name+'专属参数'}>
   {(s.detail||s.label)&&<Typography.Text type="secondary" aria-label="状态说明">{[s.label,s.detail].filter(Boolean).join(' · ')}</Typography.Text>}
- {s.id==="receiver"&&<><WindowsBannerSetting compact/><Button disabled={!!pending} onClick={()=>setPage(page==="messages"?"services":"messages")}>{page==="messages"?"收起互通对话":"打开互通对话"}</Button>{page==="messages"&&<Messages embedded/>}</>}
+ {s.id==="receiver"&&<><WindowsBannerSetting compact/><div className="flex flex-wrap gap-2"><Button disabled={!!pending} aria-expanded={page==="messages"} onClick={()=>setPage(page==="messages"?"services":"messages")}>{page==="messages"?"收起互通对话":"打开互通对话"}</Button><Button disabled={!!pending} aria-expanded={page==="history"} onClick={()=>setPage(page==="history"?"services":"history")}>{page==="history"?"收起历史通知":"打开历史通知"}</Button></div>{page==="messages"&&<Messages embedded/>}{page==="history"&&<Messages history/>}</>}
  {s.id==="codex-proxy"&&<Suspense fallback={<Spin/>}><CodexProxyPanel/></Suspense>}
  {mounts.length>0&&<List size="small" header="已共享路径" aria-label="WebDAV 已挂载目录" dataSource={mounts} renderItem={m=>{
   const c=m.id==='webdav-c', state=stateText(m), url=new URL('/',location.href)
