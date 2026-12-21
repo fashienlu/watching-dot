@@ -53,3 +53,7 @@
 6. **让状态可读、控件可操作。** 在线、启动中、连接未确认等状态有明确文字，不只靠颜色或图标。TalkBack 能读出控件名称及状态；深浅色主题和系统大字号下仍可阅读、操作。参考：[金标联盟信息无障碍标准](https://dev.mi.com/xiaomihyperos/documentation/detail?pId=2031)。
 
 后续新增或变更按日期追加；实际发布记录另见 [CHANGELOG](CHANGELOG.md)。
+
+## 0.7.2 UI preview
+
+[Android and console screenshots, interaction contracts, build and regression notes](docs/spatial/README.md)

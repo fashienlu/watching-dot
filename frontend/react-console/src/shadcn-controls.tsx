@@ -1,3 +1,4 @@
+import {Popover} from 'radix-ui'
 import {useEffect,useState, type ComponentProps,type CSSProperties,type ReactNode,type ReactElement} from 'react'
 import {AlertCircle,Info,Inbox,X} from 'lucide-react'
 import {cn} from '@/lib/utils'
@@ -65,7 +66,7 @@ export function Modal({open,title,children,footer,onCancel,onOk,confirmLoading,o
  return <Dialog open={!!open} onOpenChange={v=>{if(!v&&!confirmLoading)onCancel?.()}}><DialogContent showCloseButton={closable&&!confirmLoading} className='max-h-[88dvh] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto' onInteractOutside={e=>{if(!maskClosable||confirmLoading)e.preventDefault()}} onEscapeKeyDown={e=>{if(confirmLoading||!keyboard)e.preventDefault()}}><DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription className='sr-only'>控制台操作</DialogDescription></DialogHeader>{children}
   {footer!==null&&<DialogFooter>{footer??<><DialogClose asChild><B variant='outline' type='button' disabled={confirmLoading||cancelButtonProps?.disabled}>{cancelText}</B></DialogClose><Button type='primary' loading={confirmLoading} onClick={onOk}>{okText}</Button></>}</DialogFooter>}</DialogContent></Dialog>
 }
-export function Popconfirm({children,title,description,okText='确定',cancelText='取消',onConfirm}: {children:ReactElement;title:ReactNode;description?:ReactNode;okText?:string;cancelText?:string;onConfirm:()=>unknown}){
+export function ConfirmModal({children,title,description,okText='确定',cancelText='取消',onConfirm}: {children:ReactElement;title:ReactNode;description?:ReactNode;okText?:string;cancelText?:string;onConfirm:()=>unknown}){
  const [open,setOpen]=useState(false);const [busy,setBusy]=useState(false)
  return <AlertDialog open={open} onOpenChange={v=>{if(!busy)setOpen(v)}}><AlertDialogTrigger asChild>{children}</AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{title}</AlertDialogTitle><AlertDialogDescription>{description??'请确认操作。'}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={busy}>{cancelText}</AlertDialogCancel><Button type='primary' loading={busy} onClick={async()=>{setBusy(true);try{await onConfirm();setOpen(false)}finally{setBusy(false)}}}>{okText}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
 }
@@ -102,3 +103,19 @@ export function Table<R>({dataSource=[],columns=[],rowKey,loading,pagination}: {
  return <><T><TableHeader><TableRow>{columns.map((c,i)=><TableHead key={c.key??c.dataIndex??i}>{c.title}</TableHead>)}</TableRow></TableHeader><TableBody>{q.rows.map((r,i)=><TableRow key={rowKey?.(r)??i}>{columns.map((c,j)=>{const v=c.dataIndex?(r as Record<string,unknown>)[c.dataIndex]:undefined;return <TableCell key={c.key??c.dataIndex??j}>{c.render?c.render(v,r,i):v as ReactNode}</TableCell>})}</TableRow>)}</TableBody></T><Pager {...q} set={set}/></>
 }
 export const Grid={useBreakpoint:()=>{const [md,set]=useState(()=>matchMedia('(min-width:768px)').matches);useEffect(()=>{const q=matchMedia('(min-width:768px)');const f=()=>set(q.matches);q.addEventListener('change',f);return()=>q.removeEventListener('change',f)},[]);return {md}}}
+
+export function Popconfirm({children,title,description,okText='确定',cancelText='取消',onConfirm}:Parameters<typeof ConfirmModal>[0]){
+ const [open,setOpen]=useState(false)
+ const [busy,setBusy]=useState(false)
+ return <Popover.Root open={open} onOpenChange={v=>{if(!busy)setOpen(v)}}>
+  <Popover.Trigger asChild>{children}</Popover.Trigger>
+  <Popover.Portal><Popover.Content aria-label={typeof title==='string'?title:'确认操作'} sideOffset={6} collisionPadding={12}
+    className="z-[60] max-w-[min(18rem,90vw)] rounded-2xl border bg-popover p-4 text-popover-foreground shadow-lg">
+   <strong>{title}</strong><p className="my-2 text-sm">{description}</p>
+   <div className="flex justify-end gap-2">
+    <Button disabled={busy} onClick={()=>setOpen(false)}>{cancelText}</Button>
+    <Button type="primary" loading={busy} onClick={async()=>{setBusy(true);try{await onConfirm();setOpen(false)}finally{setBusy(false)}}}>{okText}</Button>
+   </div>
+  </Popover.Content></Popover.Portal>
+ </Popover.Root>
+}

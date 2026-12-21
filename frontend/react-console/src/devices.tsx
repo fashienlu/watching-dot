@@ -4,7 +4,6 @@ import {validToken} from './actions'
 import DeviceFiles from './device-files-view'
 import DeviceDiagnostics from './device-diagnostics'
 import DeviceScreenTools from './device-screen-tools'
-import FlipAvTool from './flip-av-tool'
 import {Button,Card,Col,Row,Space,Tag} from './shadcn-controls'
 const devices=[['flip','Flip 2'],['tv','雷鸟电视'],['zte','中兴手机']] as const
 type Id=typeof devices[number][0]
@@ -33,18 +32,18 @@ export default function Devices(){
   }catch(e){if(!c.signal.aborted)setStates(s=>({...s,[id]:{error:e instanceof Error&&e.name==='TimeoutError'?'Big 在规定时间内未返回重连结果。':e instanceof TypeError?'无法连接 Big 控制台，请检查网络。':e instanceof Error?e.message:'设备重连失败。'}}))}
   finally{if(active.current.get(id)===c)active.current.delete(id)}
  }
- return <section><p className="mb-4">按需检查设备，不自动取画面，也不接管主屏。</p>
+ return <section aria-label="设备工具列表"><p className="mb-4 text-sm text-muted-foreground">按需检查设备，不自动取画面，也不接管主屏。</p>
  <Row gutter={[12,12]}>{devices.map(([id,label])=>{
   const state=states[id],r=state?.result
   return <Col xs={24} md={12} xl={8} key={id} data-device-tool={id}>
-   <Card title={label} extra={<Tag color={r?.online?'success':state?.error?'error':state?.loading?'processing':'default'}>{state?.loading?'正在重连':state?.error?'连接失败':r?.online?'已连接':'尚未检查'}</Tag>}>
-    {state?.error&&<p role="status">{state.error}</p>}
+   <Card className="wd-device-card" title={<h2 className="font-semibold" id={'wd-device-'+id}>{label}</h2>} extra={<Tag color={r?.online?'success':state?.error?'error':state?.loading?'processing':'default'}>{state?.loading?'正在重连':state?.error?'连接失败':r?.online?'已连接':'尚未检查'}</Tag>}>
+    <section className="wd-tool-group" aria-labelledby={'wd-connect-'+id}><h3 id={'wd-connect-'+id}>连接与诊断</h3>
+    {state?.error&&<p role="status" className="text-destructive">{state.error}</p>}
     {r?.android&&<p>Android {r.android}</p>}
     {id==='flip'&&r?.virtualAvailable!==undefined&&<p>{r.virtualAvailable?'已配置 Agent-VScreen':'未检测到 Agent-VScreen 配置'}</p>}
-    <Space wrap><Button aria-label="检查设备" color={r?.online?'green':'default'} variant={r?.online?'solid':'filled'} loading={state?.loading} onClick={()=>void refresh(id)}>检查设备</Button><DeviceDiagnostics id={id} label={label}/></Space>
-    <DeviceScreenTools id={id}/>
-    <DeviceFiles id={id} label={label}/>
-    {id==='flip'&&<FlipAvTool/>}
+    <Space wrap><Button aria-label="检查设备" color={r?.online?'green':'default'} variant={r?.online?'solid':'filled'} loading={state?.loading} onClick={()=>void refresh(id)}>检查设备</Button><DeviceDiagnostics id={id} label={label}/></Space></section>
+    <section className="wd-tool-group" aria-labelledby={'wd-screen-'+id}><h3 id={'wd-screen-'+id}>屏幕</h3><DeviceScreenTools id={id}/></section>
+    <section className="wd-tool-group" aria-labelledby={'wd-files-'+id}><h3 id={'wd-files-'+id}>文件</h3><DeviceFiles id={id} label={label}/></section>
    </Card>
   </Col>})}</Row></section>
 }

@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react'
-import {Alert,Button,Popconfirm,Select,Space,Tag,Typography} from './shadcn-controls'
+import {Alert,Button,ConfirmModal,Select,Space,Tag,Typography} from './shadcn-controls'
 import {record} from './status'
 import {validToken} from './actions'
 type Id='flip'|'zte'|'tv'
@@ -52,8 +52,8 @@ function Physical({id}:{id:Id}){
  return <Space direction="vertical" style={{width:'100%'}}>
   <Space wrap>
    {expires>0?<><Button loading={loading} onClick={()=>void action('frame')}>刷新画面</Button><Button disabled={loading} onClick={()=>void action('close')}>关闭画面</Button></>:
-    <Popconfirm title="允许读取设备主屏幕？" description={id==='flip'?'只查看，不操作手机。授权 60 秒。':'只查看，不操作设备。授权 90 秒。'} okText="查看" cancelText="取消" onConfirm={()=>action('open')}>
-    <Button loading={loading}>查看屏幕</Button></Popconfirm>}
+    <ConfirmModal title="允许读取设备主屏幕？" description={id==='flip'?'只查看，不操作手机。授权 60 秒。':'只查看，不操作设备。授权 90 秒。'} okText="查看" cancelText="取消" onConfirm={()=>action('open')}>
+    <Button loading={loading}>查看屏幕</Button></ConfirmModal>}
   </Space>
   {error&&<Alert showIcon type="error" message={error}/>}
   {frame&&<Picture src={frame} alt="设备屏幕预览"/>}

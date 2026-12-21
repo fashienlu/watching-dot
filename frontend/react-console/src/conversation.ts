@@ -35,7 +35,7 @@ export async function sendText(peer:string,id:string,body:string,csrf:string,sig
  if(!record(x)||x.id!==id||x.source!=='big'||x.target!==peer||x.kind!=='text'||x.body!==body.trim()||!integer(x.seq)||x.seq===0)throw Error('invalid receipt')
  return x.seq
 }
-export const fileLimit=2*1024*1024
+export const fileLimit=8*1024*1024
 export type Attachment={file_id:string;name:string;size:number;sha256:string}
 export function validName(name:string){
  return !!name&&name.trim()===name&&new TextEncoder().encode(name).length<=180&&!name.startsWith('.')&&!name.endsWith('.')&&
@@ -77,4 +77,12 @@ export async function fetchFile(meta:Attachment,signal:AbortSignal,request:typeo
  }finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
  if(length!==meta.size||await sha(bytes.buffer)!==meta.sha256)throw Error('integrity check failed')
  return new Blob([bytes],{type:'application/octet-stream'})
+}
+
+/** One physical Flip 2 can have a current and a retired WD registration.
+ * Only the pinned current registration can receive outbound traffic. */
+export function flip2Conversation(peers:readonly Peer[], entries:readonly Entry[], hidden:ReadonlySet<string>, current:unknown, legacy?:unknown){
+ const target=device(current)&&peers.some(p=>p.id===current&&p.paired)?current:''
+ const ids=new Set([current,legacy].filter(device))
+ return {target,shown:entries.filter(e=>ids.has(e.peer)&&(e.kind!=='notification'||!hidden.has(e.app)))}
 }

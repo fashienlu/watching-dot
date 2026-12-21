@@ -1,0 +1,121 @@
+diff --git a/App.tsx b/App.tsx
+index 7897401..4fa7c53 100644
+--- a/App.tsx
++++ b/App.tsx
+@@ -24,4 +24,4 @@ type HelpKey = keyof typeof help;
+ const colors = {
+-  light: {bg:'#f6f6f7', card:'#ffffff', ink:'#202024', muted:'#515159', line:'#dadade', input:'#9797a0', soft:'#ebebee', primary:'#26262a', on:'#ffffff', accent:'#176741'},
+-  dark: {bg:'#151517', card:'#212123', ink:'#f3f3f5', muted:'#b0b0ba', line:'#3c3c43', input:'#777781', soft:'#343439', primary:'#ededee', on:'#202024', accent:'#74e2a5'},
++  light: {bg:'#ffffff', card:'#f1f5fa', ink:'#13243c', muted:'#53657b', line:'#dce5f0', input:'#a7bbd2', soft:'#e4efff', primary:'#1769dc', on:'#ffffff', accent:'#176741'},
++  dark: {bg:'#0c1421', card:'#1e2a3b', ink:'#f2f7ff', muted:'#b4c3d7', line:'#374a60', input:'#586d89', soft:'#263e61', primary:'#95c4ff', on:'#0a2648', accent:'#74e2a5'},
+ };
+@@ -56,2 +56,3 @@ function Console() {
+   const [draft, setDraft] = React.useState('');
++  const [dockHeight,measure]=React.useState(190);
+   const [setup, setSetup] = React.useState(false);
+@@ -266,3 +267,4 @@ function Console() {
+ 
+-  const composer = <View style={card}>
++  const composer = <View style={[styles.composer,{backgroundColor:dark?'rgba(33,46,66,.97)':'rgba(255,255,255,.97)',borderColor:c.line}]}>
++    <View style={styles.statusRow}>
+ 
+@@ -270,6 +272,6 @@ function Console() {
+       onChangeText={setDraft} placeholder="发送给 Big" placeholderTextColor={c.muted}
+-      style={[styles.draft,{backgroundColor:c.bg,borderColor:c.input,color:c.ink}]} />
+-    <View style={styles.wrap}>
++      style={[styles.draft,{backgroundColor:c.card,color:c.ink}]} />
+       {button('发送',() => act('send',draft),usable && !!draft.trim(),true)}
+-      <View style={styles.pair}>{button('发送文件',() => act('upload'),usable)}{why('upload','发送文件')}</View>
++      </View>
++    <View style={styles.statusRow}><View style={styles.pair}>{button('发送文件',() => act('upload'),usable)}{why('upload','发送文件')}</View><Text style={[styles.caption,styles.flex,muted]}>≤ 8 MiB</Text>
+ 
+@@ -288,5 +290,9 @@ function Console() {
+   const chatBar = <View style={[styles.chatBar,{borderBottomColor:c.line}]}>
++    {!setup && <View style={[styles.avatar,{backgroundColor:c.primary}]}><Text style={{fontSize:23,fontWeight:'700',color:c.on}}>B</Text></View>}
+     <View style={styles.flex}><Text accessibilityRole="header" style={[styles.wordmark,ink]}>{setup?'设置':'与 Big 的对话'}</Text>
++    {!setup && power===false && <Text style={[styles.caption,muted]}>WD 已关闭</Text>}
++    {!setup && power && sync?.paired && autoStatus==='online' && <Text style={[styles.caption,{color:c.accent}]}>已连接 · 自动更新</Text>}
+     {!setup && sync?.paired===false && <Text style={[styles.caption,muted]}>首次使用，请在设置中配对 Big</Text>}
+-    {!setup && sync?.paired===true && autoStatus==='offline' && <Text style={[styles.caption,muted]}>暂时离线，会自动重试</Text>}</View>
++    {!setup && power && sync?.paired===true && autoStatus==='offline' && <Text style={[styles.caption,muted]}>暂时离线，会自动重试</Text>}</View>
++    {!setup && button('刷新',() => {if(!automaticBusy.current) void act('pull');},!setup && usable && sync?.paired===true)}
+   </View>;
+@@ -296,7 +302,14 @@ function Console() {
+     <View style={styles.shell}>
++      <Navigation dark={dark} setup={setup} measure={measure}
++        select={next=>{if(next!==setup){setInfo(null);setSetup(next)}}}
++        dock={<>
++      {!!success&&!pending&&!notice&&<Text testID="wd-snackbar" accessibilityLiveRegion="polite"
++        style={[styles.note,{backgroundColor:c.primary,color:c.on,alignSelf:'center'}]}>{success.label}</Text>}
++          {!setup && <>{receipt}{composer}</>}
++        </>}>
+       {chatBar}
+-      {setup ? <FlatList style={styles.flex} contentContainerStyle={styles.scroll} data={[]} renderItem={() => null}
++      {setup ? <FlatList style={styles.flex} contentContainerStyle={[styles.scroll,{paddingBottom:dockHeight+16}]} data={[]} renderItem={() => null}
+         ListHeaderComponent={<View style={styles.stack}>{masthead}{receipt}{registration}{permissions}</View>} />
+         : <>
+-        <FlatList style={styles.flex} contentContainerStyle={styles.scroll} data={rows} keyExtractor={item => item.id}
++        <FlatList style={styles.flex} contentContainerStyle={[styles.scroll,rows.length?{paddingTop:dockHeight+16}:{paddingBottom:dockHeight+16}]} data={rows} keyExtractor={item => item.id}
+           keyboardShouldPersistTaps="handled" inverted={rows.length>0}
+@@ -304,13 +317,8 @@ function Console() {
+           ListFooterComponent={rows.length>0 && historyHint==='无法读取本机消息' ? <Text style={[styles.body,muted]}>{historyHint}，显示上次读取记录。</Text> : undefined}
+-          renderItem={({item}) => <View style={[styles.message,{backgroundColor:item.name==='Android'?c.soft:c.card,borderColor:c.line},item.name==='Android'?styles.outgoing:styles.incoming]}>
+-            <Text style={[styles.caption,muted]}>{item.name==='Android'?'本机 → Big':'Big → 本机'}</Text>
+-            <Text selectable style={[styles.body,ink]}>{item.label}</Text>
++          renderItem={({item}) => <View style={[styles.message,{backgroundColor:item.name==='Android'?c.primary:c.card,borderColor:c.line},item.name==='Android'?styles.outgoing:styles.incoming]}>
++            <Text selectable accessibilityLabel={(item.name==='Android'?'本机：':'Big：')+item.label} style={[styles.body,{color:item.name==='Android'?c.on:c.ink}]}>{item.label}</Text>
+             {item.attachment && item.name==='Big' && button('保存附件',() => act('save',item.id),usable)}
+           </View>}/>
+-        <View style={styles.composeDock}>{receipt}{composer}</View>
+         </>}
+-      {!!success&&!pending&&!notice&&<Text testID="wd-snackbar" accessibilityLiveRegion="polite"
+-        style={[styles.note,{backgroundColor:c.primary,color:c.on,alignSelf:'center'}]}>{success.label}</Text>}
+-      <Navigation dark={dark} setup={setup} select={next=>{if(next!==setup){setInfo(null);setSetup(next)}}}
+-        refresh={button('刷新',() => {if(!automaticBusy.current) void act('pull');},!setup && usable && sync?.paired===true)}/>
++      </Navigation>
+     </View>
+@@ -323,8 +331,8 @@ export default function App() {return <SafeAreaProvider><Console/></SafeAreaProv
+ const styles=StyleSheet.create({
+-  page:{flex:1},shell:{flex:1,width:'100%',maxWidth:1120,alignSelf:'center'},flex:{flex:1,minWidth:0},
++  page:{flex:1},shell:{flex:1,width:'100%',maxWidth:760,alignSelf:'center'},flex:{flex:1,minWidth:0},
+   scroll:{paddingHorizontal:16,paddingTop:12,paddingBottom:24,gap:12},
+-  chatBar:{padding:12,borderBottomWidth:StyleSheet.hairlineWidth,flexDirection:'row',alignItems:'center',gap:8},composeDock:{paddingHorizontal:12,paddingBottom:6,gap:4},masthead:{paddingVertical:4},brand:{flexDirection:'row',alignItems:'center',gap:10},dot:{height:12,width:12,borderRadius:6},
++  avatar:{width:46,height:46,borderRadius:23,alignItems:'center',justifyContent:'center'},chatBar:{padding:16,borderBottomWidth:StyleSheet.hairlineWidth,flexDirection:'row',alignItems:'center',gap:8},composer:{padding:8,borderRadius:26,borderWidth:1,elevation:4,gap:4},masthead:{paddingVertical:4},brand:{flexDirection:'row',alignItems:'center',gap:10},dot:{height:12,width:12,borderRadius:6},
+   wordmark:{fontSize:28,fontWeight:'700',letterSpacing:-0.8,flexShrink:1},
+   statusRow:{flexDirection:'row',alignItems:'center',gap:4},switch:{minHeight:48,minWidth:48},stack:{gap:12},
+-  card:{padding:16,borderRadius:16,borderWidth:1,gap:10},section:{fontSize:20,fontWeight:'700',flexShrink:1},
++  card:{padding:18,borderRadius:20,gap:10},section:{fontSize:20,fontWeight:'700',flexShrink:1},
+   body:{fontSize:16,lineHeight:24},caption:{fontSize:14,lineHeight:20,fontWeight:'600'},
+@@ -332,6 +340,6 @@ const styles=StyleSheet.create({
+   rule:{borderTopWidth:StyleSheet.hairlineWidth,paddingTop:8,gap:4},
+-  button:{flexShrink:1,minWidth:48,minHeight:48,maxWidth:'100%',paddingHorizontal:14,paddingVertical:10,borderRadius:26,borderWidth:1,alignItems:'center',justifyContent:'center',overflow:'hidden'},
++  button:{flexShrink:1,minWidth:48,minHeight:48,maxWidth:'100%',paddingHorizontal:14,paddingVertical:10,borderRadius:16,borderWidth:1,alignItems:'center',justifyContent:'center',overflow:'hidden'},
+   buttonText:{fontSize:16,fontWeight:'600',textAlign:'center'},help:{minWidth:48,minHeight:48,alignItems:'center',justifyContent:'center'},glyph:{fontSize:22},
+-  note:{padding:12,borderRadius:10,fontSize:15,lineHeight:22},draft:{fontSize:16,minHeight:64,maxHeight:160,textAlignVertical:'top',borderWidth:1,borderRadius:10,padding:12},
+-  message:{borderRadius:12,borderWidth:1,maxWidth:'90%',padding:12,gap:4},incoming:{alignSelf:'flex-start'},outgoing:{alignSelf:'flex-end'},
++  note:{padding:12,borderRadius:10,fontSize:15,lineHeight:22},draft:{flex:1,minWidth:0,fontSize:16,minHeight:48,maxHeight:100,borderRadius:18,paddingHorizontal:14,paddingVertical:10},
++  message:{borderRadius:21,maxWidth:'82%',paddingVertical:10,paddingHorizontal:16,marginVertical:4,gap:6},incoming:{alignSelf:'flex-start',borderBottomLeftRadius:6},outgoing:{alignSelf:'flex-end',borderBottomRightRadius:6},
+ });
+diff --git a/__tests__/App-flow.test.tsx b/__tests__/App-flow.test.tsx
+index 59a7a0c..26f68b1 100644
+--- a/__tests__/App-flow.test.tsx
++++ b/__tests__/App-flow.test.tsx
+@@ -250 +250,18 @@ test('authorized listener waiting to bind is not shown as connected', async () =
+ });
++
++test('drawer isolates content and settings round-trip retains a draft at narrow width',async()=>{
++  mockWidth=320;
++  await mount();
++  await changeText('synthetic unsent draft');
++  await press('菜单');
++  expect(tree.root.findAll(n=>n.props.accessibilityViewIsModal)).not.toHaveLength(0);
++  expect(tree.root.findAll(n=>n.props.importantForAccessibility==='no-hide-descendants')).not.toHaveLength(0);
++  await press('关闭');
++  await ReactTestRenderer.act(async()=>{jest.advanceTimersByTime(400)});
++  expect(tree.root.findAll(n=>n.props.accessibilityViewIsModal)).toHaveLength(0);
++  await press('设置');
++  expect(visible()).not.toContain('刷新');
++  await press('返回聊天');
++  expect(input().props.value).toBe('synthetic unsent draft');
++  expect(big.send).not.toHaveBeenCalled();
++});

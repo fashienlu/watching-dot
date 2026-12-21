@@ -30,3 +30,8 @@ test('shows the new device link name without changing the service identity or st
  assert.equal(card.s.id,'receiver')
  assert.equal(card.s.status,'healthy')
 })
+test('omits legacy clipboard sync rows but keeps messaging and other service cards',()=>{
+ const cards=serviceCards([row('clipboard'),row('Clipboard_Sync'),row('wd-clipboard-sync'),
+  {...row('old-wd-sync'),name:'剪贴板同步'},row('receiver'),row('obs-camera'),row('webdav-c')])
+ assert.deepEqual(cards.map(c=>c.s.id),['webdav','receiver','obs-camera'])
+})
