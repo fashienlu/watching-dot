@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import type {Entry} from './conversation.ts'
-import {emptyNoticeFilters as defaults,selectNotices,noticeRange} from './notice-filters.ts'
+import {emptyNoticeFilters as defaults,selectNotices,noticeRange,noticeGroups} from './notice-filters.ts'
 const t=(d:number,h:number)=>(new Date(2026,11,d,h)).getTime()/1000
 const events:Entry[]=[
  {seq:1,peer:'flip2',out:false,kind:'notification',app:'calendar',at:t(22,1),publishedAt:t(21,23),title:'会议',body:'例会'},
@@ -32,3 +32,5 @@ test('legacy type grouping keeps category separate from style and live state',()
  assert.deepEqual(selectNotices(xs,new Set(),{...defaults,type:'消息',state:'实时'}).map(e=>e.seq),[12])
  assert.deepEqual(selectNotices(xs,new Set(),{...defaults,type:'类型未提供'}).map(e=>e.seq),[14])
 })
+
+test("groups filtered notices without changing row order",()=>{const rows=selectNotices(events,new Set(),defaults);assert.deepEqual(noticeGroups(rows,"app").map(g=>[g.label,g.rows.map(e=>e.seq)]),[["mail",[3,2]],["calendar",[1]]]);assert.equal(noticeGroups(rows,"none")[0].rows.length,3)})

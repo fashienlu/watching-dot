@@ -4,7 +4,8 @@ import {Button,Input,Modal} from './shadcn-controls'
 import React,{useEffect,useRef,useState} from 'react'
 import {readConversations,flip2Conversation,sendText,sendable,fetchFile,uploadFile,fileLimit,validName,type Entry,type Peer,type Attachment} from './conversation'
 import {validToken} from './actions'
-import {emptyNoticeFilters,noticeAt,noticeRange,noticeType,selectNotices} from './notice-filters'
+import {emptyNoticeFilters,noticeAt,noticeRange,noticeType,selectNotices,noticeGroups,type NoticeGroup} from './notice-filters'
+import {emptyMessageSearch,isMessageSearch,latestMessage,matchingMessages,messageRange} from './message-navigation'
 const csrf=()=>document.querySelector<HTMLMetaElement>('meta[name="console-form"]')?.content??''
 export default function Conversation({notificationsOnly=false}:{notificationsOnly?:boolean}){
  const [entries,setEntries]=useState<Entry[]>([]),[peers,setPeers]=useState<Peer[]>([]),[hidden,setHidden]=useState(new Set<string>())
@@ -43,7 +44,7 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
   retry.current=null;fileRetry.current=null
   setBody('');setFile(undefined)
   if(fileInput.current)fileInput.current.value=''
-  setSelected(id);setNotice('');setSwitchTo(undefined)
+  setSelected(id);setNotice('');setSwitchTo(undefined);setMessageSearch(emptyMessageSearch);setFocusedMessage(undefined)
  }
  useEffect(()=>{
   if(!locked&&selected&&!loading&&!readError&&!available.some(p=>p.id===selected)){
@@ -55,11 +56,25 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
  const target=flip.target
  const peerName=(id:string)=>{const i=peers.findIndex(p=>p.id===id);return i<0?'历史设备':peers[i].label||'设备 '+(i+1)}
  const [filters,setFilters]=useState(emptyNoticeFilters)
+ const [groupMode,setGroupMode]=useState<NoticeGroup>("date"),[showNoticeBody,setShowNoticeBody]=useState(true)
  const received=notificationsOnly?selectNotices(entries,hidden,emptyNoticeFilters):[]
  const noticeApps=[...new Set(received.map(e=>e.app).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-CN'))
  const noticeTypes=[...new Set(received.map(noticeType))].sort((a,b)=>a.localeCompare(b,'zh-CN'))
  const noticePeers=[...new Set(received.map(e=>e.peer).filter(Boolean))]
  const shown=notificationsOnly?selectNotices(entries,hidden,filters):flip.shown
+ const [messageSearch,setMessageSearch]=useState(emptyMessageSearch)
+ const [searchOpen,setSearchOpen]=useState(false)
+ const [focusedMessage,setFocusedMessage]=useState<number>()
+ const messageList=useRef<HTMLOListElement|null>(null)
+ const matches=searchOpen&&isMessageSearch(messageSearch)?matchingMessages(flip.shown,messageSearch):[]
+ function jumpTo(seq:number|undefined){
+  if(seq===undefined)return
+  const list=messageList.current, row=list?.querySelector<HTMLElement>('[data-seq="'+seq+'"]')
+  if(!list||!row)return
+  setFocusedMessage(seq)
+  list.scrollTo({top:Math.max(0,row.offsetTop-(list.clientHeight-row.offsetHeight)/2),behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})
+  row.focus({preventScroll:true})
+ }
  async function submit(e:React.FormEvent){
   e.preventDefault()
   if(!target||!sendable(body)||!validToken(csrf())||write.current)return
@@ -110,6 +125,8 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
     <legend className="px-1 text-sm font-semibold">筛选已加载的通知</legend>
     <label className="grid gap-1">应用<select aria-label="应用" className="min-h-11 rounded-lg border bg-card px-2" value={filters.app} onChange={e=>setFilters({...filters,app:e.target.value})}><option value="">全部应用</option>{noticeApps.map(a=><option key={a} value={a}>{a}</option>)}</select></label>
     <label className="grid gap-1">设备<select aria-label="设备" className="min-h-11 rounded-lg border bg-card px-2" value={filters.peer} onChange={e=>setFilters({...filters,peer:e.target.value})}><option value="">全部设备</option>{noticePeers.map(p=><option key={p} value={p}>{peerName(p)}</option>)}</select></label>
+    <label className="grid gap-1">分组<select aria-label="通知分组" className="min-h-11 rounded-lg border bg-card px-2" value={groupMode} onChange={e=>{const g=e.target.value;if(g==="none"||g==="date"||g==="app"||g==="type")setGroupMode(g)}}><option value="date">按日期</option><option value="app">按应用</option><option value="type">按类型</option><option value="none">不分组</option></select></label>
+    <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={showNoticeBody} onChange={e=>setShowNoticeBody(e.target.checked)}/> 在列表显示正文</label>
     <label className="grid gap-1">通知类型<select aria-label="通知类型" className="min-h-11 rounded-lg border bg-card px-2" value={filters.type} onChange={e=>setFilters({...filters,type:e.target.value})}><option value="">全部类型</option>{noticeTypes.map(t=><option key={t} value={t}>{t}</option>)}</select></label>
     <label className="grid gap-1">通知状态<select aria-label="通知状态" className="min-h-11 rounded-lg border bg-card px-2" value={filters.state} onChange={e=>setFilters({...filters,state:e.target.value})}><option value="">全部状态</option><option>实时</option><option>常驻</option><option>前台服务</option></select></label>
 
@@ -135,6 +152,28 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
     <p>当前草稿、待发附件和重试记录将被清除，不会发送给其他设备。</p>
   </Modal>}
   {!notificationsOnly&&!loading&&!readError&&locked&&!target&&<p role="status">Flip 2 尚未配对，暂时无法发送。</p>}
+  {!notificationsOnly&&!loading&&!readError&&<div className="mb-3 rounded-xl border border-wd-line p-3">
+   <div className="flex flex-wrap items-center gap-2">
+    <Button htmlType="button" className="min-h-11" aria-expanded={searchOpen} onClick={()=>setSearchOpen(v=>!v)}>{searchOpen?'收起消息搜索':'搜索消息'}</Button>
+    <Button htmlType="button" className="min-h-11" disabled={latestMessage(flip.shown)===undefined} onClick={()=>jumpTo(latestMessage(flip.shown))}>回到最新消息</Button>
+   </div>
+   {searchOpen&&<div className="mt-2 grid gap-2">
+    <label className="grid gap-1">关键词<Input type="search" value={messageSearch.q} maxLength={100} placeholder="搜索正文或文件名" onChange={e=>setMessageSearch({...messageSearch,q:e.target.value})}/></label>
+    <div className="grid gap-2 sm:grid-cols-3">
+     <label className="grid gap-1">消息类型<select className="min-h-11 rounded-lg border bg-card px-2" value={messageSearch.kind} onChange={e=>{const kind=e.target.value;if(kind==='all'||kind==='images'||kind==='files'||kind==='text')setMessageSearch({...messageSearch,kind})}}><option value="all">全部消息</option><option value="images">图片</option><option value="files">文件</option><option value="text">文字</option></select></label>
+     <label className="grid gap-1">开始日期<Input type="date" value={messageSearch.from} onChange={e=>setMessageSearch({...messageSearch,from:e.target.value})}/></label>
+     <label className="grid gap-1">结束日期<Input type="date" value={messageSearch.to} onChange={e=>setMessageSearch({...messageSearch,to:e.target.value})}/></label>
+    </div>
+    {isMessageSearch(messageSearch)&&<p role="status" className="text-sm">{messageRange(messageSearch)?`已加载记录：${matches.length} 条匹配`:'日期范围无效'}</p>}
+    {matches.length>0&&<ol aria-label="搜索结果" className="grid max-h-56 gap-2 overflow-y-auto">
+     {matches.map(e=><li key={e.seq} className="flex min-w-0 items-center justify-between gap-2 border-b border-wd-line py-1">
+      <div className="min-w-0"><p className="truncate">{e.attachment?.name??e.body}</p><time className="text-xs">{new Date(e.at*1000).toLocaleString('zh-CN')}</time></div>
+      <Button htmlType="button" className="min-h-11 shrink-0" onClick={()=>jumpTo(e.seq)}>定位原消息</Button>
+     </li>)}
+    </ol>}
+   </div>}
+  </div>}
+
   {!notificationsOnly&&target&&<form className="grid gap-2" onSubmit={submit}>
    <label className="grid gap-1">消息<Textarea rows={2} className="min-w-0 rounded-lg border border-wd-line bg-wd-card p-2" value={body} disabled={busy} onChange={e=>setBody(e.target.value)} /></label>
    <Button htmlType="submit" className="wd-native-action min-h-11 justify-self-start rounded-lg border border-wd-line px-4 disabled:opacity-50" disabled={busy||!target||!sendable(body)||!validToken(csrf())}>{busy?'发送中':'发送消息'}</Button>
@@ -147,18 +186,18 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
   {notice&&<p role="status" className="my-2">{notice}</p>}
   {full&&<p className="my-2">还有记录，可刷新继续读取。</p>}
   {!loading&&!readError&&(notificationsOnly||locked||target)&&!shown.length&&<p className="mt-3">暂无可见记录</p>}
-  <ol className="mt-3 grid max-h-[32rem] gap-2 overflow-y-auto" aria-label={notificationsOnly?"通知记录":"对话记录"}>
-   {(notificationsOnly?shown:[...shown].reverse()).map(e=><li key={e.seq} className="min-w-0 rounded-lg border border-wd-line p-2">
+  <ol ref={messageList} className="relative mt-3 grid max-h-[32rem] gap-2 overflow-y-auto" aria-label={notificationsOnly?"通知记录":"对话记录"}>
+   {(notificationsOnly?noticeGroups(shown,groupMode):[{label:"",rows:shown}]).map(group=><React.Fragment key={group.label}>{group.label&&<li className="sticky top-0 rounded-md bg-wd-card px-2 py-1 text-sm font-semibold">{group.label} · {group.rows.length} 条</li>}{group.rows.map(e=><li key={e.seq} data-seq={e.seq} tabIndex={notificationsOnly?undefined:-1} className={`min-w-0 rounded-lg border border-wd-line p-2 ${focusedMessage===e.seq&&!notificationsOnly?"ring-2 ring-wd-line":""}`}>
     {notificationsOnly?<><p className="break-words text-sm font-semibold"><span aria-hidden="true">🔔 </span>{e.app||'未知应用'} · {peerName(e.peer)}</p>
     <dl className="grid gap-1 text-sm">
       <div><dt className="inline font-medium">类型：</dt><dd className="inline">{e.notificationType||"未提供"}</dd></div>
       <div><dt className="inline font-medium">时间：</dt><dd className="inline"><time dateTime={new Date(noticeAt(e)*1000).toISOString()}>{new Date(noticeAt(e)*1000).toLocaleString('zh-CN')}</time>{e.publishedAt===undefined?'（Big 接收）':''}</dd></div>
       <div><dt className="inline font-medium">标题：</dt><dd className="inline break-words">{e.title||'未提供'}</dd></div>
-      <div><dt className="inline font-medium">正文：</dt><dd className="inline whitespace-pre-wrap break-words">{e.body||'无正文'}</dd></div>
+      {showNoticeBody||focusedMessage===e.seq?<div><dt className="inline font-medium">正文：</dt><dd className="inline whitespace-pre-wrap break-words">{e.body||'无正文'}</dd></div>:<div><dt className="inline font-medium">正文：</dt><dd className="inline"><Button htmlType="button" className="min-h-11" onClick={()=>setFocusedMessage(e.seq)}>查看正文</Button></dd></div>}
     </dl></>:<><p className="break-words text-sm">{e.out?'Big → '+recipient:recipient+' → Big'} · {e.kind==='notification'?(e.app||'通知'):e.kind==='attachment'?'附件':'消息'} · <time>{new Date(e.at*1000).toLocaleString('zh-CN')}</time></p><p className="whitespace-pre-wrap break-words">{e.body}</p></>}
 
     {e.attachment&&<Button htmlType="button" className="min-h-11 underline disabled:opacity-50" disabled={downloading} onClick={()=>void download(e.attachment!)}>下载附件</Button>}
-   </li>)}
+   </li>)}</React.Fragment>)}
   </ol>
  </article>
 }

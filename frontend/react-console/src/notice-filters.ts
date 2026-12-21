@@ -34,3 +34,16 @@ export function selectNotices(entries:Entry[],hidden:ReadonlySet<string>,f:Notic
    (!q||[e.app,e.title??'',e.body].some(value=>value.toLocaleLowerCase().includes(q)))
  }).sort((a,b)=>(f.order==='newest'?-1:1)*(noticeAt(a)-noticeAt(b)||a.seq-b.seq))
 }
+
+export type NoticeGroup='none'|'date'|'app'|'type'
+export function noticeGroups(rows:Entry[],mode:NoticeGroup){
+ const groups=new Map<string,{label:string;rows:Entry[]}>()
+ for(const e of rows){
+  const key=mode==='none'?'':mode==='app'?e.app||'未知应用':mode==='type'?noticeType(e):
+   new Date(noticeAt(e)*1000).toLocaleDateString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit'})
+  let section=groups.get(key)
+  if(!section){section={label:key,rows:[]};groups.set(key,section)}
+  section.rows.push(e)
+ }
+ return [...groups.values()]
+}
