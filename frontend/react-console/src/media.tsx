@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import React,{useEffect,useRef,useState} from 'react'
 import {Alert,Button,Modal,Space} from './shadcn-controls'
 import PhoneArchive from './phone-archive'
@@ -28,7 +29,7 @@ export function useMediaReports(enabled:boolean,tick=0){
   const stop=new AbortController();let busy=false
   async function update(){if(!enabled||busy||document.hidden)return;busy=true
    const keys=['camera','desktop'] as const
-   const result=await Promise.allSettled(keys.map(async k=>{const r=await fetch(endpoints[k].status,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.any([stop.signal,AbortSignal.timeout(6500)])});if(!r.ok)throw Error('HTTP '+r.status);return describeMedia(await r.json(),k)}))
+   const result=await Promise.allSettled(keys.map(async k=>{const r=await consoleFetch(endpoints[k].status,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.any([stop.signal,AbortSignal.timeout(6500)])});if(!r.ok)throw Error('HTTP '+r.status);return describeMedia(await r.json(),k)}))
    busy=false;if(stop.signal.aborted)return
    setReports(Object.fromEntries(result.flatMap((x,i)=>x.status==='fulfilled'?[[keys[i],x.value]]:[])))
    setFailed(result.flatMap((x,i)=>x.status==='rejected'?[keys[i]]:[]))

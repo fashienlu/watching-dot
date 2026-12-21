@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import {useEffect,useState} from 'react'
 import {record} from './status.ts'
 import {resourceFields,type Metric} from './resource-data.ts'
@@ -30,7 +31,7 @@ export function useServiceResources(enabled:boolean){
   async function refresh(){
    if(busy||document.hidden)return;busy=true
    try{
-    const res=await fetch('/api/resources/current',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.any([stop.signal,AbortSignal.timeout(6500)])})
+    const res=await consoleFetch('/api/resources/current',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.any([stop.signal,AbortSignal.timeout(6500)])})
     if(!res.ok)throw Error()
     const next=parseCurrent(await res.json());if(!stop.signal.aborted)setData(next)
    }catch{if(!stop.signal.aborted)setData(undefined)}finally{busy=false}

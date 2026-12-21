@@ -3,6 +3,7 @@ import {Tooltip,TooltipContent,TooltipTrigger} from './components/ui/tooltip'
 import React,{useEffect,useRef,useState,lazy,Suspense} from 'react'
 import {createRoot} from 'react-dom/client'
 import {SidebarProvider,Sidebar,SidebarHeader,SidebarContent,SidebarGroup,SidebarGroupContent,SidebarFooter,SidebarMenu,SidebarMenuItem,SidebarMenuButton,SidebarInset} from './components/ui/sidebar'
+import {consoleSession} from './console-session'
 import {Overview,ServiceTitle} from './overview'
 import {Alert,Button,Col,Collapse,Descriptions,Empty,Flex,List,Modal,Row,Segmented,Space,Spin,Tag,Typography,ProCard} from './shadcn-controls'
 import {PanelsTopLeft as AppstoreOutlined,Menu as MenuIcon,RotateCw as ReloadOutlined,Wrench as ToolOutlined} from 'lucide-react'
@@ -73,15 +74,18 @@ function App(){
  useEffect(()=>{
   const stop=new AbortController(); let busy=false
   async function update(){
-   if(busy||document.hidden||page==="devices")return
+   if(busy||document.hidden)return
    busy=true
    try{const s=await loadStatus(AbortSignal.any([stop.signal,AbortSignal.timeout(6000)])); if(!stop.signal.aborted){setData(s);setError('')}}catch(e){if(!stop.signal.aborted){setData(undefined);setError(e instanceof Error?e.message:'无法读取服务状态')}}finally{busy=false}
   }
-  void update(); const tick=setInterval(update,5000); document.addEventListener('visibilitychange',update)
-  return()=>{stop.abort(); clearInterval(tick);document.removeEventListener('visibilitychange',update)}
+  void update(); const tick=setInterval(update,5000); document.addEventListener('visibilitychange',update);window.addEventListener('pageshow',update)
+  return()=>{stop.abort(); clearInterval(tick);document.removeEventListener('visibilitychange',update);window.removeEventListener('pageshow',update)}
  },[refresh,page])
  async function run(id:string,action:Action){
   if(actionRun.current)return
+  if(!data||!validToken(token())||!actionAllowed(data,id,action)){
+   setConfirm(undefined);setReceipt('状态或权限已变更，本次操作未发送。请刷新后重试。');return
+  }
   const stop=new AbortController()
   actionRun.current=stop;setPending(id);setReceipt('');setToast(undefined);setConfirm(undefined)
   try{
@@ -109,6 +113,7 @@ function App(){
  const canControl=validToken(token())
  const cards=serviceCards(data?.services??[])
  const resources=useServiceResources(page!=="devices"&&!!data)
+ const confirmAllowed=!!(confirm&&canControl&&data&&!pending&&actionAllowed(data,confirm.id,confirm.action))
  const navPage=page==="devices"?"devices":"services"
  function navigate(next:"devices"|"services"){if(!pending){if(compact&&drawer){setDrawer(false);document.querySelector<HTMLButtonElement>('.wd-toggle')?.focus({preventScroll:true})}setPage(next);window.scrollTo(0,0)}}
  const statusCounts=cards.reduce((acc,{s})=>{acc[stateText(s).tone]++;return acc},{ok:0,error:0,muted:0})
@@ -128,7 +133,7 @@ function App(){
    ?? (stateText(s).tone==='error'?'服务异常，恢复正常后才能操作。':undefined)
   return <><div role="group" aria-label={s.name+'操作'} aria-describedby={reason?reasonId:undefined} data-wd-operation-scope={scope}><Space wrap size={[4,4]}>{actions.map(a=>{
    const disabled=!allowed||!!pending||!data||!actionAllowed(data,s.id,a)
-   return <span key={a} title={reason??(disabled?'当前状态不允许此项操作':labels[a]+s.name)}><Button data-action={a}
+   return <span key={a} title={reason??(disabled?(a==='start'?'服务已运行或启动条件未满足':'需要服务处于运行状态'):labels[a]+s.name)}><Button data-action={a}
     className='wd-global-action' color={a==='start'?'primary':'default'} variant={a==='start'?'solid':'outlined'} disabled={disabled}
     onClick={()=>a==='start'?void run(s.id,a):setConfirm({id:s.id,name:s.name,action:a})}>{scope==='mount'&&a==='stop'?'暂停':a==='stop'?'关闭':labels[a]}</Button></span>
   })}</Space></div>{reason&&<p className='wd-operation-note' id={reasonId}>{reason}</p>}</>
@@ -143,15 +148,19 @@ function App(){
   <SidebarMenuItem key={id}><SidebarMenuButton asChild isActive={navPage===id}><a href={id==='devices'?'#tools':'#services'} aria-current={navPage===id?'page':undefined} aria-disabled={!!pending} onClick={e=>{e.preventDefault();navigate(id)}}><Icon aria-hidden/><span>{label}</span></a></SidebarMenuButton></SidebarMenuItem>)}
  </SidebarMenu></SidebarGroupContent></SidebarGroup></SidebarContent><SidebarFooter className="border-t p-4 text-xs text-muted-foreground">Big 控制台</SidebarFooter></Sidebar>
  <SidebarInset inert={compact&&drawer} className="wd-page min-w-0 px-4 pt-4 md:px-6 md:pt-6">
- <header className="mb-4 flex flex-wrap items-start justify-between gap-2"><div><p className="wd-eyebrow">BIG / WATCHING DOT</p><h1 className="text-xl font-semibold tracking-tight md:text-2xl">{page==="devices"?"设备工具":"服务总览"}</h1></div><Button aria-hidden={page==="devices"} disabled={page==="devices"} className="wd-refresh" icon={<ReloadOutlined/>} onClick={()=>setRefresh(v=>v+1)}>{compact?"刷新":"刷新状态"}</Button></header>
+ <header className="mb-4 flex flex-wrap items-start justify-between gap-2"><div><p className="wd-eyebrow">BIG / WATCHING DOT</p><h1 className="text-xl font-semibold tracking-tight md:text-2xl">{page==="devices"?"设备工具":"服务总览"}</h1></div><Button aria-hidden={page==="devices"} disabled={page==="devices"} className="wd-refresh" aria-label="刷新状态" title="立即刷新状态" icon={<ReloadOutlined/>} onClick={()=>setRefresh(v=>v+1)}>{compact?"刷新":"刷新状态"}</Button></header>
  {compact&&<nav className="wd-mobile-nav" aria-label="手机控制台导航"><Segmented block size="large" value={navPage}
   options={[{label:"服务",value:"services",icon:<AppstoreOutlined/>},{label:"工具",value:"devices",icon:<ToolOutlined/>}]} disabled={!!pending} onChange={navigate}/></nav>}
- {page==="devices"?<Devices/>:<>
+ {page==="devices"?<>
+  {!canControl&&<Alert type="warning" className="mb-3" message="页面无法核验操作，请重新打开控制台。"/>}
+  {error&&<Alert type="error" className="mb-3" message={error} action={<Button onClick={()=>setRefresh(i=>i+1)}>重试</Button>}/>}
+  <Devices/>
+ </>:<>
  {data&&!canControl&&<Alert className="mb-3" message="当前页面无法核验操作，请刷新控制台。" type="warning" showIcon/>}
- {receipt&&<Alert role="alert" className="mb-3" message={receipt} type="warning" showIcon/>}
+ {receipt&&<Alert role="alert" className="mb-3" message={receipt} type="warning" showIcon action={<Button onClick={()=>setReceipt('')}>知道了</Button>}/>}
  {toast&&<div role="status" aria-live="polite" className="wd-toast">{toast.message}</div>}
- {confirm&&<Modal open title={labels[confirm.action]+'「'+confirm.name+'」？'} footer={<><Button onClick={()=>setConfirm(undefined)}>取消</Button><Button danger onClick={()=>void run(confirm.id,confirm.action)}>确认{labels[confirm.action]}</Button></>} onCancel={()=>setConfirm(undefined)}><p>{confirm.action==='stop'?'正在使用此服务的连接可能中断。':'重启期间服务会暂时中断，正在进行的任务可能失败。'}</p></Modal>}
- {error?<Alert type="error" showIcon message={error}/>:!data?<Flex align="center" gap="small" role="status"><Spin size="small"/><Typography.Text type="secondary">正在读取服务状态…</Typography.Text></Flex>:<>
+ {confirm&&<Modal open title={labels[confirm.action]+'「'+confirm.name+'」？'} footer={<><Button onClick={()=>setConfirm(undefined)}>取消</Button><Button danger disabled={!confirmAllowed} onClick={()=>void run(confirm.id,confirm.action)}>确认{labels[confirm.action]}</Button></>} onCancel={()=>setConfirm(undefined)}>{!confirmAllowed&&<Alert type="warning" role="alert" message="当前状态已变更，请取消并刷新后重试。"/>}<p>{confirm.action==='stop'?'正在使用此服务的连接可能中断。':'重启期间服务会暂时中断，正在进行的任务可能失败。'}</p></Modal>}
+ {error?<Alert type="error" showIcon message={error} action={<Button onClick={()=>setRefresh(i=>i+1)}>重试</Button>}/>:!data?<Flex align="center" gap="small" role="status"><Spin size="small"/><Typography.Text type="secondary">正在读取服务状态…</Typography.Text></Flex>:<>
  <Overview counts={statusCounts} at={data.at}/>
  <div className="wd-section-heading"><h2>服务管理</h2><span>{cards.length} 项服务</span></div>
  {!cards.length&&<Empty description="没有已登记的服务"/>}
@@ -193,4 +202,17 @@ function App(){
  <ProCard className="wd-resource-section" data-wd-global-resources="true" bordered><Suspense fallback={<Spin/>}><Resources/></Suspense></ProCard>
  </>}</SidebarInset></SidebarProvider>
 }
-createRoot(document.getElementById('root')!).render(<App/>)
+function ConsoleEntry(){
+ const state=React.useSyncExternalStore(consoleSession.subscribe,consoleSession.snapshot)
+ if(state==='open')return <App/>
+ return <main className="grid min-h-dvh place-items-center p-6">
+   <section className="max-w-md space-y-5" role="alert">
+     <img src={import.meta.env.BASE_URL+'assets/watchdog-icon.svg'} width="48" height="48" alt="Watching Dot"/>
+     <h1 className="text-2xl font-semibold">{state==='disabled'?'Web 控制台已关闭':'当前会话未获授权'}</h1>
+     <p className="leading-relaxed text-muted-foreground">{state==='disabled'
+      ?'此页面已停止更新，无法继续操作。请在 Big 重新开启 Web 入口后，从受信入口重新登录。'
+      :'此页面已停止更新。请从受信入口重新登录。'}</p>
+   </section>
+ </main>
+}
+createRoot(document.getElementById('root')!).render(<ConsoleEntry/>)

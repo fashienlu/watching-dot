@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import {loadStatus,record,validId,type Snapshot,type Action} from './status.ts'
 export const validToken=(s:string)=>/^[A-Za-z0-9_-]{40,60}$/.test(s)
 export const nativeCameraControl=(id:string,mode:unknown)=>id==='obs-camera'&&mode==='zte-native'
@@ -13,7 +14,7 @@ export function actionAllowed(s:Snapshot,id:string,action:Action,now=Date.now())
  const parent=id==='relay'?'obs-camera':row.parentId
  return action==='stop'||!parent||(id==='obs-notifier'&&action==='start')||s.services.some(p=>p.id===parent&&p.status==='healthy')
 }
-export async function submitAction(id:string,action:Action,token:string,signal:AbortSignal,request:typeof fetch=fetch):Promise<number> {
+export async function submitAction(id:string,action:Action,token:string,signal:AbortSignal,request:typeof fetch=consoleFetch):Promise<number> {
  if(!validToken(token)||!validId(id)||!['start','stop','restart'].includes(action))throw new Error('此入口未启用服务操作')
  const state=await loadStatus(AbortSignal.any([signal,AbortSignal.timeout(6000)]),request)
  if(nativeCameraControl(id,state.services.find(s=>s.id===id)?.mode)||!actionAllowed(state,id,action))throw new Error('服务暂不可操作，请刷新后再试')

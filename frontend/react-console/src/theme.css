@@ -64,7 +64,7 @@ body { font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-ser
 .wd-service-card { min-height:146px }
 .wd-resource-section { margin:16px 0 24px }
 .wd-mobile-nav { position:fixed; z-index:12; bottom:0; inset-inline:0; border-top:1px solid var(--border); background:var(--card); padding:8px 14px calc(8px + env(safe-area-inset-bottom,0px)) }
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:0s!important}}
 
 
 
@@ -212,3 +212,27 @@ body { font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-ser
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after {animation-iteration-count:1!important;scroll-behavior:auto!important}
 }
+
+/* Keep transitions local to controls, avoiding layout animation on long parameter panels. */
+.wd-service-collapse>[data-slot=accordion-item]>[data-slot=accordion-content] {animation:none}
+.wd-service-collapse>[data-slot=accordion-item]>[data-state=open]>div {animation:wd-detail-in 150ms ease-out}
+.wd-console [data-slot=accordion-trigger] {transition-property:color,background-color}
+.wd-console .wd-toggle:focus-visible,.wd-sidebar a:focus-visible {outline:3px solid var(--wd-blue);outline-offset:3px}
+.wd-operation-note {font-size:13px;line-height:1.55}
+.wd-console [role=alert] {overflow-wrap:anywhere}
+.wd-console .wd-global-action:disabled {color:light-dark(#5d687a,#acb8cc)}
+.wd-console [data-wd-operation-scope] span:has(>.wd-global-action:disabled) {cursor:not-allowed}
+.wd-toast {animation:wd-toast-in 160ms ease-out}
+@keyframes wd-detail-in {from{opacity:.5;transform:translateY(-4px)}}
+@keyframes wd-toast-in {from{opacity:0;transform:translate(-50%,6px)}}
+@media(max-width:991px) {
+  [data-slot=dialog-footer] button,[data-slot=alert-dialog-footer] button {min-height:44px}
+}
+@media(prefers-reduced-motion:reduce){
+  .wd-service-collapse [data-state=open]>div,.wd-toast,.wd-mobile-nav,.wd-console .wd-refresh {animation:none!important}
+}
+[data-slot=button][data-variant=destructive] {background:light-dark(#b52837,#ff95a2);color:light-dark(#fff,#3a0711)}
+[data-slot=button][data-variant=destructive]:enabled:hover {background:light-dark(#941c2a,#ffb7c0)}
+.wd-resource-section [data-slot=native-select] {padding-inline:12px 38px;min-width:110px}
+.wd-resource-section label {font-size:14px;color:var(--muted-foreground)}
+.wd-resource-section [data-slot=native-select-wrapper] {margin-top:5px;color:var(--foreground)}

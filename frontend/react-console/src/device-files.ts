@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import {validToken} from './actions.ts'
 import {record} from './status.ts'
 export type DeviceId='flip'|'tv'|'zte'
@@ -19,7 +20,7 @@ export function folder(data:unknown){
  if(!record(data)||!Array.isArray(data.entries)||data.entries.length>200)throw Error('目录格式无效')
  return {clipped:data.truncated===true,entries:data.entries.flatMap(e=>record(e)&&segment(e.name)&&typeof e.directory==='boolean'?[{name:e.name,directory:e.directory}]:[])}
 }
-export async function fetchDeviceFile(id:DeviceId,root:Root,path:readonly string[],name:string,signal:AbortSignal,request:typeof fetch=fetch){
+export async function fetchDeviceFile(id:DeviceId,root:Root,path:readonly string[],name:string,signal:AbortSignal,request:typeof fetch=consoleFetch){
  if(!segment(name)||/[<>:"|?*]/u.test(name))throw Error('此文件名不适合下载')
  const listing=listUrl(id,root,path)
  const url=listing.replace('/list?','/download?')+'&'+new URLSearchParams({name})
@@ -42,7 +43,7 @@ export async function fetchDeviceFile(id:DeviceId,root:Root,path:readonly string
  return new Blob(chunks,{type:'application/octet-stream'})
 }
 
-export async function uploadDeviceFile(id:DeviceId,root:Root,path:readonly string[],file:File,csrf:string,signal:AbortSignal,request:typeof fetch=fetch){
+export async function uploadDeviceFile(id:DeviceId,root:Root,path:readonly string[],file:File,csrf:string,signal:AbortSignal,request:typeof fetch=consoleFetch){
  if(!validToken(csrf)||!segment(file.name)||file.size>16*1024*1024)throw Error('文件名、大小或访问权限不符合要求')
  const url=listUrl(id,root,path).replace('/list?','/upload?')+'&'+new URLSearchParams({name:file.name,overwrite:'0'})
  const r=await request(url,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal,headers:{'Content-Type':'application/octet-stream','X-Console-Form':csrf},body:file})

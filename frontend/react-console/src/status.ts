@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 export type Action = 'start' | 'stop' | 'restart'
 export interface Service { id: string; name: string; status: string; label: string; detail?: string; parentId?: string; mode?: 'zte-native'; controlPending?: boolean }
 export interface Operation {id:string; action:Action; at:number; state:string}
@@ -21,7 +22,7 @@ export function parseSnapshot(x: unknown): Snapshot {
  const controls=Array.isArray(x.controls)?x.controls.filter((id):id is string=>typeof id==='string'&&ids.has(id)):[]
  return {at,services,controls,operation:operation(x.operation),degraded:x.error!=null}
 }
-export async function loadStatus(signal: AbortSignal, request: typeof fetch = fetch): Promise<Snapshot> {
+export async function loadStatus(signal: AbortSignal, request: typeof fetch=consoleFetch): Promise<Snapshot> {
  const r=await request('/api/status',{signal,credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}})
  if (r.status===401||r.status===403) throw new Error('当前入口未获授权，请从受信入口打开')
  if (!r.ok) throw new Error('暂时无法读取服务状态（HTTP '+r.status+'）')

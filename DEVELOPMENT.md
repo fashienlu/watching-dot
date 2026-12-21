@@ -57,3 +57,7 @@
 ## 0.7.2 UI preview
 
 [Android and console screenshots, interaction contracts, build and regression notes](docs/spatial/README.md)
+
+## Three-platform preview
+
+[Native Compose and WinUI candidates, Web entry control and notification regression](docs/three-platform-preview.md)

@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import {useEffect,useRef,useState} from 'react'
 import {Alert,Button,Modal,Select,Space,Typography} from './shadcn-controls'
 import {validToken} from './actions'
@@ -17,7 +18,7 @@ export default function DeviceDiagnostics({id,label}:{id:'flip'|'tv'|'zte',label
   if(!validToken(grant)){setError('当前会话无设备操作授权。');return}
   const c=new AbortController();req.current=c;setBusy(true);setOutput('');setError('')
   try{
-   const res=await fetch('/api/'+id+'/diagnostics',{credentials:'same-origin',redirect:'error',cache:'no-store',method:'POST',body:new URLSearchParams({command:choice,form_token:grant}),signal:AbortSignal.any([c.signal,AbortSignal.timeout(9000)])})
+   const res=await consoleFetch('/api/'+id+'/diagnostics',{credentials:'same-origin',redirect:'error',cache:'no-store',method:'POST',body:new URLSearchParams({command:choice,form_token:grant}),signal:AbortSignal.any([c.signal,AbortSignal.timeout(9000)])})
    if(!res.ok)throw Error('诊断未完成（HTTP '+res.status+'）')
    const v:unknown=await res.json()
    if(!record(v)||typeof v.output!=='string'||v.output.length>4000)throw Error('诊断回执格式有误')

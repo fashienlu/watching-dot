@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import {validToken} from './actions.ts'
 import {loadStatus,record} from './status.ts'
 const commands={
@@ -19,7 +20,7 @@ export function mediaAllowed(k:MediaCommand,value:unknown){
  if(k==='recordings'||k==='replay'||k==='showWindow'||k==='hideWindow')return false
  return value.online===true&&typeof value.capture==='string'&&value.capture!=='offline'&&value.pending===null&&value.enabled===(k!=='start')
 }
-export async function controlMedia(k:MediaCommand,csrf:string,signal:AbortSignal,request:typeof fetch=fetch){
+export async function controlMedia(k:MediaCommand,csrf:string,signal:AbortSignal,request:typeof fetch=consoleFetch){
  if(!validToken(csrf)||!Object.hasOwn(commands,k))throw Error('missing authorization')
  const plan=commands[k]
  const init={credentials:'same-origin',cache:'no-store',redirect:'error'} as const

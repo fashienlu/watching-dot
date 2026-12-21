@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import {record} from './status.ts'
 import {validToken} from './actions.ts'
 const root='/api/wd/v1/admin'
@@ -13,7 +14,7 @@ async function req(path:string,signal:AbortSignal,request:typeof fetch,change?:{
  if(!r.ok)throw Error('HTTP '+r.status)
  return r.json()
 }
-export async function readConversations(after:number,signal:AbortSignal,request:typeof fetch=fetch){
+export async function readConversations(after:number,signal:AbortSignal,request:typeof fetch=consoleFetch){
  if(!integer(after))throw Error('invalid cursor')
  const [d,p,e]=await Promise.all([req('/devices',signal,request),req('/display-policy',signal,request),req('/events?after='+after+'&limit=50',signal,request)])
  if(!record(d)||!Array.isArray(d.devices)||!record(p)||!Array.isArray(p.hidden)||!p.hidden.every(x=>typeof x==='string')||!record(e)||!Array.isArray(e.events)||e.events.length>50||!integer(e.nextAfter)||e.nextAfter<after)throw Error('invalid response')
@@ -29,7 +30,7 @@ export async function readConversations(after:number,signal:AbortSignal,request:
  if(previous!==e.nextAfter)throw Error('invalid cursor')
  return {peers,entries,hidden,next:previous,full:e.events.length===50}
 }
-export async function sendText(peer:string,id:string,body:string,csrf:string,signal:AbortSignal,request:typeof fetch=fetch){
+export async function sendText(peer:string,id:string,body:string,csrf:string,signal:AbortSignal,request:typeof fetch=consoleFetch){
  if(!device(peer)||!key(id)||!sendable(body))throw Error('invalid input')
  const x=await req('/devices/'+encodeURIComponent(peer)+'/events',signal,request,{csrf,payload:{id,kind:'text',body:body.trim()}})
  if(!record(x)||x.id!==id||x.source!=='big'||x.target!==peer||x.kind!=='text'||x.body!==body.trim()||!integer(x.seq)||x.seq===0)throw Error('invalid receipt')
@@ -50,7 +51,7 @@ const sha=async (b:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.d
 function metaHeader(x:unknown){
  return btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(x)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/u,'')
 }
-export async function uploadFile(peer:string,id:string,file:File,csrf:string,signal:AbortSignal,request:typeof fetch=fetch){
+export async function uploadFile(peer:string,id:string,file:File,csrf:string,signal:AbortSignal,request:typeof fetch=consoleFetch){
  if(!device(peer)||!key(id)||!validToken(csrf)||!validName(file.name)||file.size<1||file.size>fileLimit)throw Error('invalid upload')
  const bytes=await file.arrayBuffer(),sum=await sha(bytes)
  const r=await request(root+'/devices/'+encodeURIComponent(peer)+'/files',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal,headers:{'Content-Type':'application/octet-stream','X-WD-CSRF':csrf,'X-WD-File-Meta':metaHeader({id,name:file.name,size:bytes.byteLength,sha256:sum})},body:bytes})
@@ -61,7 +62,7 @@ export async function uploadFile(peer:string,id:string,file:File,csrf:string,sig
  if(!m||m.name!==file.name||m.size!==bytes.byteLength||m.sha256!==sum)throw Error('invalid attachment receipt')
  return m
 }
-export async function fetchFile(meta:Attachment,signal:AbortSignal,request:typeof fetch=fetch){
+export async function fetchFile(meta:Attachment,signal:AbortSignal,request:typeof fetch=consoleFetch){
  if(!attachment(meta))throw Error('invalid attachment')
  const r=await request(root+'/files/'+meta.file_id,{credentials:'same-origin',cache:'no-store',redirect:'error',signal})
  if(!r.ok||r.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/octet-stream'||!r.body)throw Error('invalid download')

@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import {validToken} from './actions.ts'
 import {record} from './status.ts'
 
@@ -15,13 +16,13 @@ export function parseMounts(raw:unknown):MountSnapshot{
  })
  return {mounts,transportReady:raw.transportReady,directoryPolicyReady:raw.directoryPolicyReady!==false,...(raw.controlsReady===true?{controlsReady:true}:{})}
 }
-export async function readMounts(signal?:AbortSignal,request:typeof fetch=fetch){
+export async function readMounts(signal?:AbortSignal,request:typeof fetch=consoleFetch){
  const r=await request(base,{credentials:'same-origin',cache:'no-store',signal})
  if(r.status===404)return undefined
  if(!r.ok)throw Error('无法读取额外目录（HTTP '+r.status+'）。')
  return parseMounts(await r.json())
 }
-export async function changeMount(op:MountOp,input:string,token:string,request:typeof fetch=fetch){
+export async function changeMount(op:MountOp,input:string,token:string,request:typeof fetch=consoleFetch){
  if(!validToken(token))throw Error('当前页面缺少操作校验，请刷新。')
  const val=input.trim()
  if(op==='register'&&(!val||val.length>2048))throw Error('请输入 Big 上的目录。')
@@ -36,7 +37,7 @@ export async function changeMount(op:MountOp,input:string,token:string,request:t
  return result.id
 }
 export type Directory={entries:{name:string;directory:boolean;bytes:number|null}[];truncated:boolean}
-export async function openMount(id:string,signal:AbortSignal,request:typeof fetch=fetch,parts:string[]=[]):Promise<Directory>{
+export async function openMount(id:string,signal:AbortSignal,request:typeof fetch=consoleFetch,parts:string[]=[]):Promise<Directory>{
  if(!registryId(id))throw Error('目录编号无效。')
  const relative=parts.join('/')
  const query=parts.length?'?'+new URLSearchParams({relative}).toString():''

@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import {NativeSelect,NativeSelectOption} from './components/ui/native-select';import {Slider} from './components/ui/slider';import {Input,Collapse} from './shadcn-controls'
 import React,{useEffect,useRef,useState} from 'react'
 import {init,use,type EChartsType} from 'echarts/core'
@@ -13,7 +14,7 @@ export default function Resources(){
  useEffect(()=>{
   const stop=new AbortController();let busy=false;setHistory(undefined);setError('')
   async function refresh(){if(busy||document.hidden)return;busy=true
-   try{const q=new URLSearchParams({metric,minutes});const r=await fetch('/api/resources/history?'+q,{cache:'no-store',credentials:'same-origin',signal:AbortSignal.any([stop.signal,AbortSignal.timeout(6500)])})
+   try{const q=new URLSearchParams({metric,minutes});const r=await consoleFetch('/api/resources/history?'+q,{cache:'no-store',credentials:'same-origin',signal:AbortSignal.any([stop.signal,AbortSignal.timeout(6500)])})
     if(!r.ok)throw Error('无法读取采样（HTTP '+r.status+'）')
     const data=parseHistory(await r.json());if(!stop.signal.aborted){setHistory(data);setError('')}
    }catch(e){if(!stop.signal.aborted){setError(e instanceof Error?e.message:'无法读取采样');setHistory(undefined)}}finally{busy=false}}
@@ -29,7 +30,8 @@ export default function Resources(){
   const g=splitCpu(history,threshold)
   const keys=metric==='cpu'?[...g.major,...(g.other.length?['__other__']:[])]:[...new Set(history.points.flatMap(p=>Object.keys(p.v)))]
   const unit=metric==='memMiB'||metric==='vramMiB'?' MiB':metric==='cpu'||metric==='gpu'?'%':' KiB/s'
-  c.setOption({animation:false,textStyle:{color:getComputedStyle(view.current!).color},grid:{top:50,left:65,right:24,bottom:30},legend:{top:4,bottom:'auto',type:'scroll',textStyle:{color:getComputedStyle(view.current!).color}},tooltip:{trigger:'axis',renderMode:'richText',valueFormatter:(v:unknown)=>String(v)+unit},xAxis:{type:'time',axisLabel:{hideOverlap:true,color:getComputedStyle(view.current!).color}},yAxis:{type:'value',min:0,axisLabel:{color:getComputedStyle(view.current!).color,formatter:'{value}'+unit}},series:keys.map(id=>({id,name:id==='__other__'?'其他':history.labels[id],type:'line',showSymbol:false,connectNulls:false,data:history.points.map(p=>[p.t,metric==='cpu'?g.value(p,id):p.v[id]??null])}))},true)
+  const dark=matchMedia('(prefers-color-scheme: dark)').matches
+  c.setOption({animation:false,color:dark?['#90c2ff','#54d7bd','#ffbc73','#c2a9ff','#ff95a2','#71d9f7']:['#1769dc','#007c69','#a45100','#7650c1','#b52853','#087688'],textStyle:{color:getComputedStyle(view.current!).color},grid:{top:50,left:65,right:24,bottom:30},legend:{top:4,bottom:'auto',type:'scroll',textStyle:{color:getComputedStyle(view.current!).color}},tooltip:{trigger:'axis',renderMode:'richText',valueFormatter:(v:unknown)=>String(v)+unit},xAxis:{type:'time',axisLabel:{hideOverlap:true,color:getComputedStyle(view.current!).color}},yAxis:{type:'value',min:0,axisLabel:{color:getComputedStyle(view.current!).color,formatter:'{value}'+unit}},series:keys.map(id=>({id,name:id==='__other__'?'其他':history.labels[id],type:'line',showSymbol:false,connectNulls:false,data:history.points.map(p=>[p.t,metric==='cpu'?g.value(p,id):p.v[id]??null])}))},true)
  },[history,metric,threshold])
  const choice='min-h-11 rounded-lg border border-wd-line bg-wd-card px-2'
  return <section aria-labelledby="wd-resource-heading"><h2 id="wd-resource-heading" className="mb-3 text-xl font-semibold">资源曲线</h2><div className="flex flex-wrap items-center gap-3">

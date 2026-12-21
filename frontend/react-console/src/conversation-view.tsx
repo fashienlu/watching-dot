@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import {Textarea} from './components/ui/textarea'
-import {Button,Input} from './shadcn-controls'
+import {Button,Input,Modal} from './shadcn-controls'
 import React,{useEffect,useRef,useState} from 'react'
 import {readConversations,flip2Conversation,sendText,sendable,fetchFile,uploadFile,fileLimit,validName,type Entry,type Peer,type Attachment} from './conversation'
 import {validToken} from './actions'
@@ -30,7 +30,27 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
   return()=>{c.abort();window.clearInterval(timer);document.removeEventListener('visibilitychange',load)}
  },[tick])
  useEffect(()=>()=>{write.current?.abort();downloadAbort.current?.abort()},[])
- const flip=flip2Conversation(peers,entries,hidden,import.meta.env.VITE_WD_FLIP2_PEER_ID,import.meta.env.VITE_WD_FLIP2_LEGACY_PEER_ID)
+ const locked=import.meta.env.VITE_WD_FLIP2_PEER_ID
+ const legacy=import.meta.env.VITE_WD_FLIP2_LEGACY_PEER_ID
+ const [selected,setSelected]=useState('')
+ const [switchTo,setSwitchTo]=useState<string>()
+ const available=peers.filter(p=>p.paired&&p.id!==legacy)
+ const flip=flip2Conversation(peers,entries,hidden,locked||selected,locked?legacy:undefined)
+ function changePeer(id:string){
+  if(locked||write.current||downloadAbort.current||id===selected)return
+  if(id&&!available.some(p=>p.id===id))return
+  retry.current=null;fileRetry.current=null
+  setBody('');setFile(undefined)
+  if(fileInput.current)fileInput.current.value=''
+  setSelected(id);setNotice('');setSwitchTo(undefined)
+ }
+ useEffect(()=>{
+  if(!locked&&selected&&!loading&&!readError&&!available.some(p=>p.id===selected)){
+   setSelected('');setSwitchTo(undefined);setBody('');setFile(undefined)
+   retry.current=null;fileRetry.current=null
+   setNotice('原设备已取消配对，草稿和待发附件已清除。请重新选择。')
+  }
+ },[peers,selected,locked,loading,readError])
  const target=flip.target
  const peerName=(id:string)=>{const i=peers.findIndex(p=>p.id===id);return i<0?'历史设备':peers[i].label||'设备 '+(i+1)}
  const shown=notificationsOnly?entries.filter(e=>!e.out&&e.kind==="notification"&&!hidden.has(e.app)):flip.shown
@@ -74,11 +94,26 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
   finally{if(downloadAbort.current===c){downloadAbort.current=null;if(!c.signal.aborted)setDownloading(false)}}
  }
 
- return <article aria-label={notificationsOnly?"历史通知列表":"Flip 2 对话"} className="mt-4 max-w-2xl rounded-2xl border border-wd-line bg-wd-card p-4">
-  <div className="mb-3 flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{notificationsOnly?"收到的通知":"Flip 2 对话"}</h2><Button htmlType="button" className="min-h-11 shrink-0 underline" onClick={()=>refresh(x=>x+1)}>{notificationsOnly?"刷新通知":"刷新对话"}</Button></div>
+ const title=notificationsOnly?'收到的通知':locked?'Flip 2 对话':'设备对话'
+ const recipient=locked?'Flip 2':peerName(target)
+ return <article aria-label={notificationsOnly?"历史通知列表":title} className="mt-4 max-w-2xl rounded-2xl border border-wd-line bg-wd-card p-4">
+  <div className="mb-3 flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{title}</h2><Button htmlType="button" className="min-h-11 shrink-0 underline" onClick={()=>refresh(x=>x+1)}>{notificationsOnly?"刷新通知":"刷新对话"}</Button></div>
   {loading&&<p role="status">正在读取对话</p>}
   {readError&&<p role="alert">暂时无法读取对话，已清除页面上的旧记录。</p>}
-  {!notificationsOnly&&!loading&&!readError&&!target&&<p role="status">Flip 2 尚未配对，暂时无法发送。</p>}
+  {!notificationsOnly&&!loading&&!readError&&!locked&&<label className="mb-4 grid min-w-0 gap-2">
+    选择已配对设备
+    <select className="min-h-11 w-full min-w-0 rounded-lg border bg-card px-2" aria-label="选择已配对设备"
+      value={selected} disabled={busy||downloading||!available.length}
+      onChange={e=>body||file?setSwitchTo(e.target.value):changePeer(e.target.value)}>
+      <option value="">{available.length?'请选择接收设备':'暂无可用的已配对设备'}</option>
+      {available.map(p=><option key={p.id} value={p.id}>{peerName(p.id)} · {p.id}</option>)}
+    </select>
+  </label>}
+  {switchTo!==undefined&&<Modal open title="切换接收设备？" onCancel={()=>setSwitchTo(undefined)}
+    footer={<><Button onClick={()=>setSwitchTo(undefined)}>保留草稿</Button><Button danger onClick={()=>changePeer(switchTo)}>清除并切换</Button></>}>
+    <p>当前草稿、待发附件和重试记录将被清除，不会发送给其他设备。</p>
+  </Modal>}
+  {!notificationsOnly&&!loading&&!readError&&locked&&!target&&<p role="status">Flip 2 尚未配对，暂时无法发送。</p>}
   {!notificationsOnly&&target&&<form className="grid gap-2" onSubmit={submit}>
    <label className="grid gap-1">消息<Textarea rows={2} className="min-w-0 rounded-lg border border-wd-line bg-wd-card p-2" value={body} disabled={busy} onChange={e=>setBody(e.target.value)} /></label>
    <Button htmlType="submit" className="wd-native-action min-h-11 justify-self-start rounded-lg border border-wd-line px-4 disabled:opacity-50" disabled={busy||!target||!sendable(body)||!validToken(csrf())}>{busy?'发送中':'发送消息'}</Button>
@@ -90,10 +125,10 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
   </form>}
   {notice&&<p role="status" className="my-2">{notice}</p>}
   {full&&<p className="my-2">还有记录，可刷新继续读取。</p>}
-  {!loading&&!readError&&!shown.length&&<p className="mt-3">暂无可见记录</p>}
+  {!loading&&!readError&&(notificationsOnly||locked||target)&&!shown.length&&<p className="mt-3">暂无可见记录</p>}
   <ol className="mt-3 grid max-h-[32rem] gap-2 overflow-y-auto" aria-label={notificationsOnly?"通知记录":"对话记录"}>
    {[...shown].reverse().map(e=><li key={e.seq} className="min-w-0 rounded-lg border border-wd-line p-2">
-    <p className="break-words text-sm">{e.out?'Big → Flip 2':(notificationsOnly?peerName(e.peer):'Flip 2')+' → Big'} · {e.kind==='notification'?(e.app||'通知'):e.kind==='attachment'?'附件':'消息'} · <time>{new Date(e.at*1000).toLocaleString('zh-CN')}</time></p>
+    <p className="break-words text-sm">{e.out?'Big → '+recipient:(notificationsOnly?peerName(e.peer):recipient)+' → Big'} · {e.kind==='notification'?(e.app||'通知'):e.kind==='attachment'?'附件':'消息'} · <time>{new Date(e.at*1000).toLocaleString('zh-CN')}</time></p>
     <p className="whitespace-pre-wrap break-words">{e.body}</p>
     {e.attachment&&<Button htmlType="button" className="min-h-11 underline disabled:opacity-50" disabled={downloading} onClick={()=>void download(e.attachment!)}>下载附件</Button>}
    </li>)}

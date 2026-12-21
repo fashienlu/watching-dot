@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {Alert,Button,Collapse,Descriptions,Flex,Input,List,Modal,ConfirmModal,Select,Space,Tabs,Tag,Typography} from './shadcn-controls'
 import {callableModels,configuredIngresses,management,protocolLabels,requestRoutes,type Protocol} from './codex-proxy-inventory'
@@ -67,7 +68,7 @@ function AuditPanel({rows,keys,limit,initialKey,reload}:{rows?:Audit[];keys:Prox
 async function proxyRequest(path='',fields?:Record<string,string>,signal?:AbortSignal){
  const token=document.querySelector<HTMLMetaElement>('meta[name="console-form"]')?.content??''
  if(fields&&!/^[A-Za-z0-9_-]{40,60}$/.test(token))throw Error('当前页面缺少操作校验，请刷新。')
- const r=await fetch(url+path,{method:fields?'POST':'GET',cache:'no-store',credentials:'same-origin',redirect:'error',signal,
+ const r=await consoleFetch(url+path,{method:fields?'POST':'GET',cache:'no-store',credentials:'same-origin',redirect:'error',signal,
   body:fields?new URLSearchParams({...fields,form_token:token}):undefined})
  if(!r.ok)throw Error('代理管理请求未确认（HTTP '+r.status+'）。')
  return r.json()
@@ -189,7 +190,7 @@ export default function CodexProxyPanel(){
        <Button size="small" onClick={()=>{clearSecrets();setAuditKey(key.id);setTab('audit')}}>查看逐次明细</Button>
        {secretButtons(key.id,!error&&!key.revokedAt&&key.revealable===true)}
        {!key.revealable&&<Typography.Text type="secondary">没有可恢复的原值</Typography.Text>}
-       {!key.revokedAt&&<ConfirmModal title="撤销这个 Key？" description="使用它的客户端将无法再调用，历史计数保留。" okText="撤销" cancelText="取消" onConfirm={()=>mutate('/revoke-key',{id:key.id})}><Button size="small" danger disabled={!authorized||busy||!!error}>撤销</Button></ConfirmModal>}
+       {!key.revokedAt&&<ConfirmModal danger title="撤销这个 Key？" description="使用它的客户端将无法再调用，历史计数保留。" okText="撤销" cancelText="取消" onConfirm={()=>mutate('/revoke-key',{id:key.id})}><Button size="small" danger disabled={!authorized||busy||!!error}>撤销</Button></ConfirmModal>}
       </Flex>
       {selected===key.id&&<>{summary(key.usage)}{Object.entries(key.usage.endpoints??{}).map(([endpoint,usage])=><section key={endpoint}><Typography.Text strong>{endpoint}</Typography.Text>{summary(usage)}</section>)}</>}
      </Space>

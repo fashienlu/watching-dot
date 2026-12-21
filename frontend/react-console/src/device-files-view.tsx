@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import {Button,Input} from './shadcn-controls'
 import React,{useEffect,useRef,useState} from 'react'
 import {fetchDeviceFile,folder,listUrl,names,uploadDeviceFile,type DeviceId,type Root} from './device-files'
@@ -14,7 +15,7 @@ export default function DeviceFiles({id,label}:{id:DeviceId;label:string}){
   if(pending.current)return
   const c=new AbortController();pending.current=c;setLoading(true);setError('')
   try{
-   const r=await fetch(url,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.any([c.signal,AbortSignal.timeout(15000)])})
+   const r=await consoleFetch(url,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.any([c.signal,AbortSignal.timeout(15000)])})
    if(!r.ok)throw Error('目录读取失败（HTTP '+r.status+'）')
    const payload:unknown=await r.json()
    if(!c.signal.aborted)accept(payload)

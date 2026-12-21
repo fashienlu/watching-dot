@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import React,{useEffect,useRef,useState} from 'react'
 import {Alert,Button,ConfirmModal,Select,Space,Tag,Typography} from './shadcn-controls'
 import {record} from './status'
@@ -11,12 +12,12 @@ const codeMessage=(code:number)=>code===401?'控制台会话过期，请刷新�
 function reason(e:unknown){return e instanceof Error&&e.name==='TimeoutError'?'等待设备响应超时。':e instanceof Error?e.message:'设备没有返回有效状态。'}
 async function post(url:string,data:Record<string,string>={},ms=13000){
  const token=grant();if(!validToken(token))throw Error('页面授权已过期，请刷新控制台。')
- const r=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(ms),body:new URLSearchParams({form_token:token,...data})})
+ const r=await consoleFetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(ms),body:new URLSearchParams({form_token:token,...data})})
  if(!r.ok){const j:unknown=await r.json().catch(()=>null);throw Error(record(j)&&typeof j.error==='string'?j.error:codeMessage(r.status))}
  return r.json().catch(()=>null) as Promise<unknown>
 }
 async function get(url:string,signal:AbortSignal){
- const r=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',signal})
+ const r=await consoleFetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',signal})
  if(!r.ok)throw Error(codeMessage(r.status))
  return r
 }

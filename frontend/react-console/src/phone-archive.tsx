@@ -1,3 +1,4 @@
+import {consoleFetch} from './console-session.ts'
 import {useEffect,useState} from 'react'
 import {Alert,Button,Grid,List,Modal,Table} from './shadcn-controls'
 import {record} from './status'
@@ -24,7 +25,7 @@ export default function PhoneArchive(){
   setPlaying(undefined);setVideoError(false);setListing(undefined);setFault('')
   async function get(retries:number){
    try{
-    const r=await fetch('/api/services/obs-camera/native/archive',{credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.any([c.signal,AbortSignal.timeout(6500)])})
+    const r=await consoleFetch('/api/services/obs-camera/native/archive',{credentials:'same-origin',cache:'no-store',redirect:'error',signal:AbortSignal.any([c.signal,AbortSignal.timeout(6500)])})
     if(r.status===503&&retries>0&&!c.signal.aborted){timer=setTimeout(()=>void get(retries-1),1250);return}
     if(!r.ok)throw Error('cannot read archive')
     const result=parse(await r.json())
