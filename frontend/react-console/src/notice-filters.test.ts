@@ -1,0 +1,34 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import type {Entry} from './conversation.ts'
+import {emptyNoticeFilters as defaults,selectNotices,noticeRange} from './notice-filters.ts'
+const t=(d:number,h:number)=>(new Date(2026,11,d,h)).getTime()/1000
+const events:Entry[]=[
+ {seq:1,peer:'flip2',out:false,kind:'notification',app:'calendar',at:t(22,1),publishedAt:t(21,23),title:'会议',body:'例会'},
+ {seq:2,peer:'flip2',out:false,kind:'notification',app:'mail',at:t(22,9),body:'报告 Report'},
+ {seq:3,peer:'other',out:false,kind:'notification',app:'mail',at:t(22,10),body:'报告'},
+ {seq:4,peer:'flip2',out:false,kind:'text',app:'',at:t(22,10),body:'报告'},
+ {seq:5,peer:'flip2',out:true,kind:'notification',app:'mail',at:t(22,11),body:'报告'},
+]
+test('application, device, date and case-insensitive keyword compose',()=>{
+ assert.deepEqual(selectNotices(events,new Set(),{...defaults,app:'mail',peer:'flip2',q:'report',from:'2026-12-22',to:'2026-12-22'}).map(e=>e.seq),[2])
+})
+test('original publication date, boundaries and old records',()=>{
+ assert.deepEqual(selectNotices(events,new Set(),{...defaults,from:'2026-12-21',to:'2026-12-21',q:'会议'}).map(e=>e.seq),[1])
+ assert.equal(noticeRange({...defaults,from:'2026-02-31'}),undefined)
+ assert.equal(noticeRange({...defaults,from:'2026-12-23',to:'2026-12-22'}),undefined)
+})
+test('hide policy and chronological ordering do not mutate events',()=>{
+ assert.deepEqual(selectNotices(events,new Set(['mail']),{...defaults,order:'oldest'}).map(e=>e.seq),[1])
+ assert.deepEqual(selectNotices(events,new Set(),defaults).map(e=>e.seq),[3,2,1])
+ assert.deepEqual(selectNotices(events,new Set(),{...defaults,order:'oldest'}).map(e=>e.seq),[1,2,3])
+ assert.deepEqual(events.map(e=>e.seq),[1,2,3,4,5])
+})
+
+test('legacy type grouping keeps category separate from style and live state',()=>{
+ const base=events[0]
+ const xs:Entry[]=[{...base,seq:11,notificationType:'常驻 · 消息 / 对话'},{...base,seq:12,notificationType:'实时 · 消息 / 长文本'},{...base,seq:13,notificationType:'前台服务 · 任务进度 / 进度条'},{...base,seq:14}]
+ assert.deepEqual(selectNotices(xs,new Set(),{...defaults,type:'消息'}).map(e=>e.seq),[12,11])
+ assert.deepEqual(selectNotices(xs,new Set(),{...defaults,type:'消息',state:'实时'}).map(e=>e.seq),[12])
+ assert.deepEqual(selectNotices(xs,new Set(),{...defaults,type:'类型未提供'}).map(e=>e.seq),[14])
+})

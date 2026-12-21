@@ -4,6 +4,7 @@ import {Button,Input,Modal} from './shadcn-controls'
 import React,{useEffect,useRef,useState} from 'react'
 import {readConversations,flip2Conversation,sendText,sendable,fetchFile,uploadFile,fileLimit,validName,type Entry,type Peer,type Attachment} from './conversation'
 import {validToken} from './actions'
+import {emptyNoticeFilters,noticeAt,noticeRange,noticeType,selectNotices} from './notice-filters'
 const csrf=()=>document.querySelector<HTMLMetaElement>('meta[name="console-form"]')?.content??''
 export default function Conversation({notificationsOnly=false}:{notificationsOnly?:boolean}){
  const [entries,setEntries]=useState<Entry[]>([]),[peers,setPeers]=useState<Peer[]>([]),[hidden,setHidden]=useState(new Set<string>())
@@ -53,7 +54,12 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
  },[peers,selected,locked,loading,readError])
  const target=flip.target
  const peerName=(id:string)=>{const i=peers.findIndex(p=>p.id===id);return i<0?'历史设备':peers[i].label||'设备 '+(i+1)}
- const shown=notificationsOnly?entries.filter(e=>!e.out&&e.kind==="notification"&&!hidden.has(e.app)):flip.shown
+ const [filters,setFilters]=useState(emptyNoticeFilters)
+ const received=notificationsOnly?selectNotices(entries,hidden,emptyNoticeFilters):[]
+ const noticeApps=[...new Set(received.map(e=>e.app).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-CN'))
+ const noticeTypes=[...new Set(received.map(noticeType))].sort((a,b)=>a.localeCompare(b,'zh-CN'))
+ const noticePeers=[...new Set(received.map(e=>e.peer).filter(Boolean))]
+ const shown=notificationsOnly?selectNotices(entries,hidden,filters):flip.shown
  async function submit(e:React.FormEvent){
   e.preventDefault()
   if(!target||!sendable(body)||!validToken(csrf())||write.current)return
@@ -100,6 +106,21 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
   <div className="mb-3 flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{title}</h2><Button htmlType="button" className="min-h-11 shrink-0 underline" onClick={()=>refresh(x=>x+1)}>{notificationsOnly?"刷新通知":"刷新对话"}</Button></div>
   {loading&&<p role="status">正在读取对话</p>}
   {readError&&<p role="alert">暂时无法读取对话，已清除页面上的旧记录。</p>}
+  {notificationsOnly&&<fieldset className="mb-3 grid gap-2 rounded-xl border border-wd-line p-3 sm:grid-cols-2">
+    <legend className="px-1 text-sm font-semibold">筛选已加载的通知</legend>
+    <label className="grid gap-1">应用<select aria-label="应用" className="min-h-11 rounded-lg border bg-card px-2" value={filters.app} onChange={e=>setFilters({...filters,app:e.target.value})}><option value="">全部应用</option>{noticeApps.map(a=><option key={a} value={a}>{a}</option>)}</select></label>
+    <label className="grid gap-1">设备<select aria-label="设备" className="min-h-11 rounded-lg border bg-card px-2" value={filters.peer} onChange={e=>setFilters({...filters,peer:e.target.value})}><option value="">全部设备</option>{noticePeers.map(p=><option key={p} value={p}>{peerName(p)}</option>)}</select></label>
+    <label className="grid gap-1">通知类型<select aria-label="通知类型" className="min-h-11 rounded-lg border bg-card px-2" value={filters.type} onChange={e=>setFilters({...filters,type:e.target.value})}><option value="">全部类型</option>{noticeTypes.map(t=><option key={t} value={t}>{t}</option>)}</select></label>
+    <label className="grid gap-1">通知状态<select aria-label="通知状态" className="min-h-11 rounded-lg border bg-card px-2" value={filters.state} onChange={e=>setFilters({...filters,state:e.target.value})}><option value="">全部状态</option><option>实时</option><option>常驻</option><option>前台服务</option></select></label>
+
+    <label className="grid gap-1">开始日期<Input type="date" value={filters.from} onChange={e=>setFilters({...filters,from:e.target.value})}/></label>
+    <label className="grid gap-1">结束日期（含当天）<Input type="date" value={filters.to} onChange={e=>setFilters({...filters,to:e.target.value})}/></label>
+    <label className="grid gap-1">关键词<Input maxLength={80} type="search" placeholder="搜索应用、标题、正文" value={filters.q} onChange={e=>setFilters({...filters,q:e.target.value})}/></label>
+    <label className="grid gap-1">排序<select className="min-h-11 rounded-lg border bg-card px-2" value={filters.order} onChange={e=>setFilters({...filters,order:e.target.value==='oldest'?'oldest':'newest'})}><option value="newest">最新在前</option><option value="oldest">最早在前</option></select></label>
+    <p role="status" className="self-center text-sm">{noticeRange(filters)?`${shown.length} 条匹配`:'结束日期不能早于开始日期'}</p>
+    <Button htmlType="button" className="min-h-11 justify-self-start" onClick={()=>setFilters(emptyNoticeFilters)}>重置筛选</Button>
+  </fieldset>}
+
   {!notificationsOnly&&!loading&&!readError&&!locked&&<label className="mb-4 grid min-w-0 gap-2">
     选择已配对设备
     <select className="min-h-11 w-full min-w-0 rounded-lg border bg-card px-2" aria-label="选择已配对设备"
@@ -127,9 +148,15 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
   {full&&<p className="my-2">还有记录，可刷新继续读取。</p>}
   {!loading&&!readError&&(notificationsOnly||locked||target)&&!shown.length&&<p className="mt-3">暂无可见记录</p>}
   <ol className="mt-3 grid max-h-[32rem] gap-2 overflow-y-auto" aria-label={notificationsOnly?"通知记录":"对话记录"}>
-   {[...shown].reverse().map(e=><li key={e.seq} className="min-w-0 rounded-lg border border-wd-line p-2">
-    <p className="break-words text-sm">{e.out?'Big → '+recipient:(notificationsOnly?peerName(e.peer):recipient)+' → Big'} · {e.kind==='notification'?(e.app||'通知'):e.kind==='attachment'?'附件':'消息'} · <time>{new Date(e.at*1000).toLocaleString('zh-CN')}</time></p>
-    <p className="whitespace-pre-wrap break-words">{e.body}</p>
+   {(notificationsOnly?shown:[...shown].reverse()).map(e=><li key={e.seq} className="min-w-0 rounded-lg border border-wd-line p-2">
+    {notificationsOnly?<><p className="break-words text-sm font-semibold"><span aria-hidden="true">🔔 </span>{e.app||'未知应用'} · {peerName(e.peer)}</p>
+    <dl className="grid gap-1 text-sm">
+      <div><dt className="inline font-medium">类型：</dt><dd className="inline">{e.notificationType||"未提供"}</dd></div>
+      <div><dt className="inline font-medium">时间：</dt><dd className="inline"><time dateTime={new Date(noticeAt(e)*1000).toISOString()}>{new Date(noticeAt(e)*1000).toLocaleString('zh-CN')}</time>{e.publishedAt===undefined?'（Big 接收）':''}</dd></div>
+      <div><dt className="inline font-medium">标题：</dt><dd className="inline break-words">{e.title||'未提供'}</dd></div>
+      <div><dt className="inline font-medium">正文：</dt><dd className="inline whitespace-pre-wrap break-words">{e.body||'无正文'}</dd></div>
+    </dl></>:<><p className="break-words text-sm">{e.out?'Big → '+recipient:recipient+' → Big'} · {e.kind==='notification'?(e.app||'通知'):e.kind==='attachment'?'附件':'消息'} · <time>{new Date(e.at*1000).toLocaleString('zh-CN')}</time></p><p className="whitespace-pre-wrap break-words">{e.body}</p></>}
+
     {e.attachment&&<Button htmlType="button" className="min-h-11 underline disabled:opacity-50" disabled={downloading} onClick={()=>void download(e.attachment!)}>下载附件</Button>}
    </li>)}
   </ol>
