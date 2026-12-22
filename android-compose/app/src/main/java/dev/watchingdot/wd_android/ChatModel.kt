@@ -12,7 +12,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 
-internal data class Message(val seq: Long, val outgoing: Boolean, val body: String, val file: Boolean)
+internal data class Message(val seq: Long, val outgoing: Boolean, val body: String, val file: Boolean, val at: Long = 0, val notification: Boolean = false)
 internal data class Snapshot(
     val powered: Boolean = false, val paired: Boolean? = null,
     val scopes: Set<String> = emptySet(), val messages: List<Message> = emptyList(),
@@ -62,10 +62,15 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
             (events.length() - 1 downTo 0).mapNotNull { i ->
                 val e = events.getJSONObject(i)
                 val kind = e.optString("kind")
+                if(e.optString("id").startsWith("wdack."))return@mapNotNull null
+                if(e.optString("id").startsWith("wdnotice.") && e.optString("source")=="big"){
+                    val notice=runCatching { JSONObject(e.getString("body").removePrefix("WDN1 ")) }.getOrNull()?:return@mapNotNull null
+                    return@mapNotNull Message(e.getLong("seq"),false,notice.optString("title")+" · "+notice.optString("body"),false,e.optLong("at"),true)
+                }
                 if (kind !in setOf("text", "message", "attachment", "notification")) return@mapNotNull null
                 val file = kind == "attachment"
                 Message(e.getLong("seq"), e.optString("source") != "big",
-                    if (file) e.getJSONObject("attachment").getString("name") else e.optString("body").take(512), file)
+                    if (file) e.getJSONObject("attachment").getString("name") else e.optString("body"), file, e.optLong("at"), kind == "notification")
             }
         } else emptyList()
         return Snapshot(WdPower.enabled(app), paired, allowed, messages, WdNotificationAccess.state(app),
@@ -206,3 +211,17 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
+
+private val imageName = Regex("""\.(png|jpe?g|webp|gif|heic|heif|avif|bmp|tiff?)$""", RegexOption.IGNORE_CASE)
+internal fun Message.localDay() = if (at <= 0) "" else
+    java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date(at * 1000))
+internal fun Message.matches(query: String, day: String, kind: String): Boolean =
+    body.contains(query.trim(), ignoreCase = true) &&
+    (day.isBlank() || day.trim() == localDay()) && when (kind) {
+        "通知" -> notification
+        "图片" -> file && imageName.containsMatchIn(body)
+        "附件" -> file
+        "文字" -> !notification && !file
+        else -> true
+    }

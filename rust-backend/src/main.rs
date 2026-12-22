@@ -1,18 +1,28 @@
+mod native_metrics;
+mod desktop_react;
 mod operations;
 mod history;
 mod windows_ops;
 mod probes;
+mod notifier_receipt;
 mod notices;
 mod stream;
 mod devices;
 mod device_files;
 mod desktop;
 mod network;
+mod entry;
+mod mobile_peer;
+mod trusted_access;
 mod vscreen;
 mod zte_native;
+mod dav_path_policy;
+mod dav_registry;
+mod dav_mounts;
+mod archive;
 mod flutter_preview;
-mod react_preview;
 mod resident;
+mod codex_proxy_intent;
 mod codex_proxy_admin;
 use axum::{
     Json, Router,
@@ -59,7 +69,7 @@ struct Logout {form_token:String}
 struct ObsAuth {server_port:u16,server_enabled:bool,auth_required:bool,server_password:String}
 struct Attempt { count:u8, until:Instant }
 struct App {
-    scope:network::Scope, root:PathBuf, assets:PathBuf, page:String, auth:Auth, flutter_home:bool, react_preview:Option<react_preview::ReactPreview>,
+    scope:network::Scope, root:PathBuf, assets:PathBuf, page:String, auth:Option<Auth>, flutter_home:bool, passwordless:bool, 
     sessions:Mutex<HashMap<String,Instant>>, limits:Mutex<Attempt>,
     login_slot:Mutex<()>, snapshot:RwLock<Value>, ops:Arc<operations::Queue>, devices:devices::DeviceState, virtual_view:vscreen::Virtual,
 }
@@ -123,6 +133,7 @@ async fn home(State(a):State<Shared>,h:HeaderMap)->Response{
     ([(header::CONTENT_TYPE,"text/html; charset=utf-8".to_string()),(header::SET_COOKIE,cookie("__Host-wd-rust-form",&form,3600))],page).into_response()
 }
 async fn login(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Login>)->Response{
+    if a.passwordless {return StatusCode::GONE.into_response()}
     if !csrf(&h,&f.form_token){return (StatusCode::FORBIDDEN,"请刷新后登录").into_response()}
     let Ok(_guard)=a.login_slot.try_lock() else{return (StatusCode::TOO_MANY_REQUESTS,"请稍候").into_response()};
     {
@@ -133,7 +144,7 @@ async fn login(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Login>)->Response
         attempt.count+=1;
     }
     let check=a.clone();
-    if !tokio::task::spawn_blocking(move||auth_ok(&check.auth,&f.password,&f.username)).await.unwrap_or(false){
+    if !tokio::task::spawn_blocking(move||check.auth.as_ref().is_some_and(|auth|auth_ok(auth,&f.password,&f.username))).await.unwrap_or(false){
         return (StatusCode::UNAUTHORIZED,"账号或密码不正确").into_response()
     }
     a.limits.lock().await.count=0;
@@ -156,12 +167,9 @@ fn asset_mime(file:&str)->Option<&'static str>{
     match ext {"js"=>Some("text/javascript; charset=utf-8"),"css"=>Some("text/css; charset=utf-8"),_=>None}
 }
 async fn asset(State(a):State<Shared>,RoutePath(name):RoutePath<String>)->Response{
-    read_ui_asset(&a.assets,&name).await
-}
-async fn read_ui_asset(assets:&Path,name:&str)->Response{
-    let Some(mime)=asset_mime(name)else{return StatusCode::NOT_FOUND.into_response()};
-    let Ok(path)=tokio::fs::canonicalize(assets.join(name)).await else{return StatusCode::NOT_FOUND.into_response()};
-    if !path.starts_with(assets)||path.parent()!=Some(assets){return StatusCode::NOT_FOUND.into_response()}
+    let Some(mime)=asset_mime(&name)else{return StatusCode::NOT_FOUND.into_response()};
+    let Ok(path)=tokio::fs::canonicalize(a.assets.join(&name)).await else{return StatusCode::NOT_FOUND.into_response()};
+    if !path.starts_with(&a.assets)||path.parent()!=Some(a.assets.as_path()){return StatusCode::NOT_FOUND.into_response()}
     let Ok(meta)=tokio::fs::metadata(&path).await else{return StatusCode::NOT_FOUND.into_response()};
     if !meta.is_file()||meta.len()>8_000_000{return StatusCode::NOT_FOUND.into_response()}
     match tokio::fs::read(path).await{
@@ -169,9 +177,52 @@ async fn read_ui_asset(assets:&Path,name:&str)->Response{
         Err(_)=>StatusCode::NOT_FOUND.into_response(),
     }
 }
-async fn snapshot(State(a):State<Shared>,h:HeaderMap)->Response{
+async fn snapshot(State(a):State<Shared>,h:HeaderMap,messaging:Option<wd_messaging_rust::routes::Adapter>,receiver_control:bool)->Response{
     if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
-    let mut state=a.snapshot.read().await.clone();state["operation"]=a.ops.current().await;state["controls"]=json!(a.ops.allowed()); if zte_native::enabled(&a.root) { if let Some(rows)=state["services"].as_array_mut(){if let Some(row)=rows.iter_mut().find(|r|r["id"]=="obs-camera"){row["mode"]=json!("zte-native");}} if let Some(ids)=state["controls"].as_array_mut(){ids.retain(|id|id!="obs-camera"&&id!="relay");} } Json(state).into_response()
+    let mut state=a.snapshot.read().await.clone();state["operation"]=a.ops.current().await;state["controls"]=json!(a.ops.allowed());
+    if a.ops.windows_enabled(){if let Some(root)=a.ops.proxy_root(){
+        use codex_proxy_intent::State as P;
+        let proxy=a.ops.proxy_state(&root).await;
+        if let Some(row)=state["services"].as_array_mut().and_then(|rows|rows.iter_mut().find(|row|row["id"]=="codex-proxy")){
+            let (status,detail)=match proxy{
+                P::Running=>("healthy","Proxy health confirmed"),
+                P::Stopped=>("stopped","Proxy is intentionally stopped"),
+                P::Abnormal=>("degraded","Proxy health or supervisor unavailable"),
+            };
+            row["status"]=json!(status);
+            row["detail"]=json!(detail);
+            if proxy!=P::Abnormal {if let Some(ids)=state["controls"].as_array_mut(){ids.push(json!("codex-proxy"));}}
+        }
+    }}
+    if let Some(messaging)=messaging.as_ref(){
+        let readiness=messaging.console_storage_ready().await;
+        let paused=receiver_control&&messaging.transfer_paused().await;
+        if let Some(rows)=state["services"].as_array_mut(){
+            if let Some(receiver)=rows.iter_mut().find(|r|r["id"]=="receiver"){
+                *receiver=message_receiver_status(readiness);
+                if readiness==Some(true)&&paused{receiver["status"]=json!("stopped");receiver["label"]=json!("Transfer paused");receiver["detail"]=json!("New transfers paused; saved history remains available");}
+            }
+        }
+        if !receiver_control||readiness!=Some(true){if let Some(controls)=state["controls"].as_array_mut(){controls.retain(|x|x!="receiver");}}
+    }
+    if let Some(rows)=state["services"].as_array_mut(){
+        let mounts=["webdav-c","webdav-d"].map(|id|rows.iter().find(|row|row["id"]==id).and_then(|row|row["status"].as_str()));
+        if mounts.iter().all(Option::is_some){
+            let status=if mounts.iter().any(|x|matches!(x,Some("degraded"|"error"|"failed"|"crashed"))){"degraded"}
+                else if mounts.iter().all(|x|matches!(x,Some("stopped"|"disabled"|"inactive"))){"stopped"}
+                else if mounts.iter().any(|x|matches!(x,Some("healthy"|"running"))){"healthy"}else{"unknown"};
+            rows.push(json!({"id":"webdav","name":"WebDAV","status":status,"label":""}));
+        }
+    }
+    if zte_native::enabled(&a.root) { if let Some(rows)=state["services"].as_array_mut(){if let Some(row)=rows.iter_mut().find(|r|r["id"]=="obs-camera"){row["mode"]=json!("zte-native");}} if let Some(ids)=state["controls"].as_array_mut(){ids.retain(|id|id!="obs-camera"&&id!="relay");} } Json(state).into_response()
+}
+fn message_receiver_status(ready:Option<bool>)->Value{
+    let (status,label,detail)=match ready{
+        Some(true)=>("healthy","Big 消息接口就绪","当前 Rust 消息接口和存储可用；不以旧接收端口判断，也不代表 Flip 2 已推送。"),
+        Some(false)=>("degraded","消息存储检查失败","当前消息接口已挂载，但无法验证消息存储。"),
+        None=>("unknown","消息存储本次未确认","本次未能取得存储检查结果；未测试手机通知投递。")
+    };
+    json!({"id":"receiver","name":"Big 与 Flip 2 互通","status":status,"label":label,"detail":detail})
 }
 async fn unported(State(a):State<Shared>,h:HeaderMap)->Response{
     if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
@@ -233,7 +284,31 @@ async fn obs(root:&Path, role:&str,port:u16)->Option<bool>{
 async fn row(root:&Path,s:&Service)->Value{
     let v=|status:&str,label:&str,detail:&str|json!({"id":s.id,"name":s.name,"parentId":s.parent_id,"status":status,"label":label,"detail":detail});
     if s.id=="obs-camera" {if let Some(r)=zte_native::summary(root).await{return r}}
-    if s.id=="obs-notifier"{return if obs(root,"Desktop",28615).await!=Some(true){v("stopped","随录屏停止","只跟随桌面录屏")}else if probes::notifier(root).await==Some(true){v("healthy","已连接","确认 Notifier 已连接桌面 OBS")}else{v("unknown","连接未确认","Notifier 尚未确认连接")}}
+    if s.id=="relay" {if let Some((status,label,detail))=zte_native::relay_health(root).await{return v(status,label,detail)}}
+    if s.id=="obs-notifier"{
+      let observed=match notifier_receipt::read(root){Some(x)=>Some(x),None=>probes::notifier_live(root).await};
+      let stored=probes::notifier_state(root);
+      let state=match (observed.as_deref(),stored.as_deref()){
+          (Some("absent"),Some("waiting"))=>Some("waiting"),
+          (Some(a),_)=>Some(a),
+          (None,b)=>b,
+      };
+      return match state{
+      Some("absent")=>v("degraded","进程未运行","Big 未找到预期的 OBS Notifier 进程"),
+      Some("disconnected")=>v("degraded","未连接 OBS","Notifier 进程在运行，但没有连上桌面 OBS"),
+      Some("obs_unavailable")=>v("degraded","OBS 通道不可用","未找到桌面 OBS 的 WebSocket 监听"),
+      Some("unverified")=>v("degraded","无法验证","Big 未能验证 Notifier 进程、OBS 或连接状态"),
+
+      Some("connected")=>v("healthy","\u{5df2}\u{8fde}\u{63a5}","Notifier \u{81ea}\u{8eab}\u{65e5}\u{5fd7}\u{4e0e}\u{5f53}\u{524d}\u{8fde}\u{63a5}\u{5747}\u{786e}\u{8ba4}"),
+      Some("held")=>v("stopped","\u{624b}\u{52a8}\u{5173}\u{95ed}","\u{4fdd}\u{6301}\u{5173}\u{95ed}\u{ff1b}\u{5f00}\u{542f}\u{540e}\u{6062}\u{590d}\u{8ddf}\u{968f}"),
+      Some("waiting")=>v("stopped","\u{968f}\u{5f55}\u{5c4f}\u{505c}\u{6b62}","\u{5f55}\u{5c4f}\u{5f00}\u{59cb}\u{540e}\u{81ea}\u{52a8}\u{8ddf}\u{968f}"),
+      Some("pending"|"stopping")=>v("unknown","\u{6b63}\u{5728}\u{68c0}\u{67e5}","\u{5f55}\u{5c4f}\u{4e0d}\u{53d7}\u{5f71}\u{54cd}"),
+      Some("unconfirmed")=>v("unknown","\u{8fde}\u{63a5}\u{672a}\u{786e}\u{8ba4}","\u{672c}\u{5730}\u{901a}\u{9053}\u{5df2}\u{5efa}\u{7acb}\u{ff0c}\u{7f3a}\u{5c11} Notifier \u{63e1}\u{624b}\u{8bc1}\u{636e}\u{ff0c}\u{4e0d}\u{76f2}\u{76ee}\u{91cd}\u{542f}"),
+      Some("mismatch")=>v("degraded","Credential mismatch","Restart Notifier to refresh its desktop OBS credentials"),
+      Some("retries")=>v("degraded","Retry limit reached","Restart Notifier or wait for desktop OBS to restart"),
+      Some("blocked")=>v("degraded","\u{4efb}\u{52a1}\u{5df2}\u{7981}\u{7528}","\u{53ef}\u{624b}\u{52a8}\u{5f00}\u{542f}\u{4ee5}\u{6062}\u{590d}\u{8ddf}\u{968f}"),
+      _=>v("unknown","\u{72b6}\u{6001}\u{672a}\u{786e}\u{8ba4}","\u{5c1a}\u{672a}\u{53d6}\u{5f97}\u{6709}\u{6548}\u{5065}\u{5eb7}\u{8bb0}\u{5f55}"),
+    }}
     if let Some((status,label,detail))=resident::check(&s.id).await{return v(status,label,detail)}
     let Some(port)=fixed(&s.id).or(s.port)else{return v("unknown","未核对","无端口")};
     let open=matches!(timeout(Duration::from_millis(900),TcpStream::connect((Ipv4Addr::LOCALHOST,port))).await,Ok(Ok(_)));
@@ -270,34 +345,87 @@ fn record_snapshot(root:&Path,state:&Value)->rusqlite::Result<()>{
 }
 async fn collect(root:&Path)->Value{
     let catalog=read_json::<Catalog>(&root.join("data/config.json")).ok().filter(validate);
-    let metrics=read_json::<Value>(&root.join("data/argus-live.json")).unwrap_or_else(|_|json!({"status":"unavailable"}));
+    let metrics=native_metrics::current();
     let (services,error)=match catalog{
         Some(c)=>(futures_util::future::join_all(c.services.iter().map(|s|row(root,s))).await,None),
         None=>(Vec::new(),Some("无法读取服务配置")),
     };
     json!({"at":now(),"services":services,"error":error,"operation":null,"controls":[],"resources":metrics})
 }
-fn router(a:Shared)->Router{
-    Router::new()
-        .route("/",get(home)).route("/login",post(login)).route("/logout",post(logout))
-        .route("/react/",get(react_preview::page))
-        .route("/react/assets/{name}",get(react_preview::asset))
+fn router(a:Shared, ingress:network::Scope, messaging:Option<wd_messaging_rust::routes::Adapter>)->Router{
+    let enabled=std::env::var("WD_FLIP2_TRANSFER_CONTROL").ok().as_deref()==Some("1");
+    router_with_receiver_control(a,ingress,messaging,enabled)
+}
+fn router_with_receiver_control(a:Shared,ingress:network::Scope,messaging:Option<wd_messaging_rust::routes::Adapter>,receiver_control:bool)->Router{
+    let mobile_session_app=a.clone();
+    let home_state=a.clone();
+    let browser_state=a.clone();
+    let app_port=matches!(ingress.port,18447|19447); let react_state=a.clone(); let react_asset_state=a.clone();let web_react_state=a.clone();
+    let snapshot_messaging=messaging.clone();
+    let action_messaging=messaging.clone();
+    let router=Router::new()
+        .route("/wd",get(||async{axum::response::Redirect::temporary("/")}))
+        .route("/",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap|{
+            let a=home_state.clone(); async move {
+                if a.passwordless {axum::response::Redirect::temporary("/react/").into_response()}
+                else {home(State(a),h).await}
+            }
+        })).route("/login",post(login)).route("/logout",post(logout))
+        .route("/web/",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap|{
+            let a=browser_state.clone(); async move {
+                if a.passwordless {trusted_access::open(&a,&h,peer,app_port).await}
+                else {flutter_preview::browser(State(a),h).await}
+            }
+        }))
+        .route("/desktop-react/",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap|{
+            let a=react_state.clone(); async move {
+                if !a.passwordless{return StatusCode::NOT_FOUND.into_response()}
+                trusted_access::open_desktop_react(&a,&h,peer,app_port).await
+            }
+        }))
+        .route("/desktop-react/assets/{name}",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap,axum::extract::Path(name):axum::extract::Path<String>|{
+            let a=react_asset_state.clone(); async move {
+                if !a.passwordless||!app_port||!peer.ip().is_loopback(){return StatusCode::NOT_FOUND.into_response()}
+                desktop_react::asset(&a,&h,&name,false).await
+            }
+        }))
+        .route("/react/",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap|{
+            let a=web_react_state.clone();async move{
+              if !a.passwordless{return StatusCode::NOT_FOUND.into_response()}
+              trusted_access::open_web_react(&a,&h,peer,app_port).await
+            }
+        }))
+        .route("/react/assets/{name}",get(|State(a):State<Shared>,h:HeaderMap,axum::extract::Path(name):axum::extract::Path<String>|async move {
+              if !a.passwordless{return StatusCode::NOT_FOUND.into_response()}
+              desktop_react::asset(&a,&h,&name,true).await
+        }))
+        .route("/wd-login.css",get(||async{([(header::CONTENT_TYPE,"text/css; charset=utf-8")],include_str!("bundled_login.css"))}))
         .route("/flutter-preview/",get(flutter_preview::home))
         .route("/flutter-preview/{*name}",get(flutter_preview::asset))
+        .route("/console-ui/assets/{name}",get(asset)).route("/api/status",get(move |s:State<Shared>,h:HeaderMap|snapshot(s,h,snapshot_messaging.clone(),receiver_control)))
+        .route("/api/wd/v1/admin/windows-banners",get(notices::get_banners).put(notices::set_banners)).route("/api/services/receiver/notices",get(notices::inbox)).route("/api/history",get(history::history)).route("/api/resources/history",get(history::history_resources)).route("/api/resources/current",get(history::current_resources))
+         .merge(dav_fixture_routes())
+        .route("/api/webdav/mounts",get(dav_mounts::list))
+        .route("/api/webdav/mounts/{op}",post(dav_mounts::change).layer(DefaultBodyLimit::max(8192)))
         .route("/api/codex-proxy/admin",get(codex_proxy_admin::status))
-        .route("/api/codex-proxy/admin/{op}",post(codex_proxy_admin::mutate).layer(DefaultBodyLimit::max(18000)))
-        .route("/console-ui/assets/{name}",get(asset)).route("/api/status",get(snapshot))
-        .route("/api/services/receiver/notices",get(notices::inbox)).route("/api/history",get(history::history)).route("/api/resources/history",get(history::history_resources)).route("/api/resources/current",get(history::current_resources))
-        .route("/api/services/{id}/action",post(operations::action))
+        .route("/api/codex-proxy/admin/{op}",post(move |State(a):State<Shared>,
+            axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,
+            h:HeaderMap,axum::extract::Path(op):axum::extract::Path<String>,Form(f):Form<codex_proxy_admin::Mutation>|
+            codex_proxy_admin::mutate(a,peer,ingress.port,h,op,f)).layer(DefaultBodyLimit::max(18000)))
+        .route("/api/services/{id}/action",post(move |s:State<Shared>,p:axum::extract::Path<String>,h:HeaderMap,f:axum::extract::Form<operations::Input>|operations::action(s,p,h,f,action_messaging.clone(),receiver_control)))
         .route("/api/fixture/operations",get(operations::fixture_history))
         .route("/api/device-files/{device}/{op}",get(device_files::get).post(device_files::post))
         .route("/api/flip/virtual/state",get(vscreen::state))
         .route("/api/flip/virtual/frame",get(vscreen::frame))
+        .route("/api/flip/virtual/check",post(vscreen::check))
         .route("/api/flip/virtual/start",post(vscreen::start))
         .route("/api/flip/virtual/close",post(vscreen::close))
+        .route("/api/{device}/shell",post(devices::post_line).layer(DefaultBodyLimit::max(13000)))
         .route("/api/{device}/{*op}",get(devices::get).post(devices::post))
         .route("/api/services/obs-camera/native/status",get(zte_native::status))
         .route("/api/services/obs-camera/native/control",post(zte_native::control))
+        .route("/api/services/obs-camera/native/archive",get(zte_native::archive_list))
+        .route("/api/services/obs-camera/native/archive/{id}",get(zte_native::archive_play))
         .route("/api/services/obs-camera/native/directory",post(zte_native::directory))
         .route("/api/services/obs-camera/native/live/{name}",get(zte_native::file))
         .route("/api/services/relay/player",get(stream::camera))
@@ -307,8 +435,24 @@ fn router(a:Shared)->Router{
         .route("/api/services/obs-desktop/live/status",get(stream::status))
         .route("/api/services/obs-desktop/live/control",post(stream::control))
         .route("/api/services/obs-desktop/live/{name}",get(stream::file))
-        .fallback(unported)
-        .layer(DefaultBodyLimit::max(1024)).layer(middleware::from_fn_with_state(a.clone(),network::protect)).with_state(a)
+        .fallback(unported).with_state(a);
+    let router=if let Some(messaging)=messaging{
+        let mobile=messaging.clone();
+        let session_app=mobile_session_app.clone();
+        router.route("/api/wd/v1/mobile-console-session",post(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap|{
+            let mobile=mobile.clone();let a=session_app.clone();
+            async move {
+                if let Err(status)=mobile.verify_mobile_console(peer.ip(),&h).await{return status.into_response()}
+                let t=random_token();
+                let mut s=a.sessions.lock().await;
+                s.retain(|_,end|*end>Instant::now());
+                if s.len()>=64{return StatusCode::SERVICE_UNAVAILABLE.into_response()}
+                s.insert(t.clone(),Instant::now()+SESSION_LIFE);
+                (StatusCode::NO_CONTENT,[(header::SET_COOKIE,cookie("__Host-wd-rust",&t,28800))]).into_response()
+            }
+        })).merge(messaging.router())
+    }else{router};
+    router.layer(DefaultBodyLimit::max(1024)).layer(middleware::from_fn_with_state(ingress,network::protect))
 }
 #[tokio::main]
 async fn main()->Result<(),Box<dyn Error+Send+Sync>>{
@@ -318,28 +462,28 @@ async fn main()->Result<(),Box<dyn Error+Send+Sync>>{
     let key=std::env::args_os().nth(3).ok_or("Private key required")?;
     let auth_override=std::env::args_os().nth(4).map(PathBuf::from);
     let simulated=std::env::args().nth(5).as_deref()==Some("--fixture-operations");
-    if simulated&&auth_override.is_none(){return Err("Fixture mode requires explicit test credentials".into())}
-    let flutter_home=std::env::args().skip(5).any(|arg|arg=="--flutter-home");
+    let flutter_home=auth_override.as_deref()==Some(Path::new("--production"))||std::env::args().skip(5).any(|arg|arg=="--flutter-home");
     if flutter_home && !flutter_preview::validate_home(&root).await{return Err("Flutter assets unavailable or invalid".into())}
-    let production=auth_override.as_deref()==Some(Path::new("--production"));
+    if simulated&&auth_override.is_none(){return Err("Fixture mode requires explicit test credentials".into())}
+    let production=auth_override.as_deref()==Some(Path::new("--production")); let serve_enabled=entry::configure_owner(&root,production);
     let windows=production||auth_override.as_deref()==Some(Path::new("--windows-operations"));
     if production&&std::fs::read_to_string(root.join("rust-backend/release-approved.txt")).ok().as_deref()!=Some("WD-RUST-PARITY-20261214\n"){return Err("Production gate: release has not passed parity acceptance".into())}
     if windows&&simulated{return Err("Conflicting control modes".into())}
     let auth_file=auth_override.filter(|_|!windows).unwrap_or_else(||root.join("data/auth.json"));
-    let auth:Auth=read_json(&auth_file)?;
-    if auth.username.is_empty()||auth.salt.is_empty()||hex::decode(&auth.hash)?.len()!=64{return Err("Invalid account file".into())}
-    let want_react=std::env::args().skip(5).any(|arg|arg=="--react-preview");
-    if want_react&&(windows||simulated){return Err("React preview requires ordinary loopback mode".into())}
-    let react_preview=if want_react{Some(react_preview::load(&root)?)}else{None};
+    let passwordless=production||(simulated && std::env::args().any(|s|s=="--fixture-trusted-access"));
+    let auth:Option<Auth>=if passwordless {None} else{Some(read_json(&auth_file)?)};
+    if auth.as_ref().is_some_and(|a|a.username.is_empty()||a.salt.is_empty()||!hex::decode(&a.hash).is_ok_and(|h|h.len()==64)){return Err("Invalid account file".into())}
     let ui=root.join(if production{"frontend/.zte-candidate"}else{"frontend/dist"});
-    let assets=std::fs::canonicalize(ui.join("assets"))?;
-    let page=std::fs::read_to_string(ui.join("index.html"))?;
-    if !page.contains("{{FORM_TOKEN}}")||!page.contains("data-view=\"dashboard\""){return Err("Invalid Vue build".into())}
+    let bundled=cfg!(feature="bundled-web") && flutter_home;
+    let assets=if bundled {root.join("frontend-unused")} else {std::fs::canonicalize(ui.join("assets"))?};
+    let page=if bundled {include_str!("bundled_login.html").to_owned()} else {std::fs::read_to_string(ui.join("index.html"))?};
+    if !page.contains("{{FORM_TOKEN}}")||!bundled&&!page.contains("data-view=\"dashboard\""){return Err("Invalid Vue build".into())}
     let ops=if windows{operations::Queue::for_windows(root.clone())}else{operations::Queue::new(simulated)};
     let scope=network::Scope{port:if production{18446}else{PORT},private:production};
-    let a=Arc::new(App {scope,root,assets,page,auth,flutter_home,react_preview,sessions:Mutex::new(HashMap::new()),
+    let a=Arc::new(App {scope,root,assets,page,auth,flutter_home,passwordless,sessions:Mutex::new(HashMap::new()),
         limits:Mutex::new(Attempt{count:0,until:Instant::now()}),login_slot:Mutex::new(()),
         snapshot:RwLock::new(json!({"at":null,"services":[],"controls":[]})),ops:Arc::new(ops),devices:devices::DeviceState::default(),virtual_view:vscreen::Virtual::default()});
+    if production { native_metrics::start(a.root.clone()); }
     let bg=a.clone();
     tokio::spawn(async move{loop{
         let current=collect(&bg.root).await;
@@ -353,15 +497,369 @@ async fn main()->Result<(),Box<dyn Error+Send+Sync>>{
     let tls=RustlsConfig::from_pem_file(cert,key).await?;
     let addr=SocketAddr::from((if production{Ipv4Addr::UNSPECIFIED}else{Ipv4Addr::LOCALHOST},scope.port));
     println!("Watching Dot Rust preview at https://{addr}/");
-    axum_server::bind_rustls(addr,tls).serve(router(a).into_make_service_with_connect_info::<SocketAddr>()).await?;
+    let local_scope=network::Scope{port:if production{18447}else{19447},private:false};
+    let receiver_control=(production&&bundled)||std::env::var("WD_FLIP2_TRANSFER_CONTROL").ok().as_deref()==Some("1");
+    let messaging=if (production&&bundled)||std::env::args().skip(5).any(|arg|arg=="--with-messaging") {
+        let db=a.root.join("data/wd-message-center.sqlite3");
+        if db.symlink_metadata().is_ok_and(|info|!info.is_file()||info.file_type().is_symlink()) {
+            return Err("Invalid WD messaging storage".into())
+        }
+        let conn=rusqlite::Connection::open(&db)?;
+        conn.busy_timeout(Duration::from_secs(2))?;
+        let store=wd_messaging_rust::Store::new(conn).map_err(|_|"WD messaging storage unavailable")?;
+        let browser=a.clone();
+        let login_app=a.clone();
+        let adapter=wd_messaging_rust::routes::Adapter::new(
+            store,
+            Arc::new(move|ip,h|entry::from_serve(h,SocketAddr::new(ip,0))||(scope.peer(ip)&&scope.host(h))||(bundled&&local_scope.peer(ip)&&local_scope.host(h))),
+            Arc::new(move|h,mutates|{
+                let shared=browser.clone();
+                Box::pin(async move{authenticated(&shared,&h).await && (!mutates||
+                    h.get("x-wd-csrf").and_then(|v|v.to_str().ok()).is_some_and(|token|csrf(&h,token)))})
+            }),
+        );
+        let adapter=if receiver_control {
+            adapter.with_durable_transfer_state().map_err(|_|"WD transfer state unavailable")?
+        }else{adapter};
+        let adapter=if production {
+            if let Some(peer)=mobile_peer::TrustedPhone::load(&a.root.join("data").join("mobile-peer.json")){
+                let device=peer.installation().to_owned();
+                let enrolled=peer.clone();
+                let physical=peer.clone();
+                let adapter=adapter.with_mobile_peer(Arc::new(move |ip,id| {
+                    let peer=peer.clone();
+                    Box::pin(async move {peer.verify(ip,&id).await})
+                }),Arc::new(move |id| enrolled.matches_installation(id)));
+                let adapter=if let Some(next)=mobile_peer::NextInstallation::load(&a.root.join("data").join("mobile-peer-next.json"),&physical){
+                    let enrolled=Arc::new(next);
+                    let active=enrolled.clone();
+                    let direct=physical.clone();
+                    // The RN enrollment proof binds an owner-approved install, and the direct
+                    // socket peer bounds it to the enrolled Tailnet source without LocalAPI.
+                    adapter.with_parallel_phone(Arc::new(move|ip,id,proof|{
+                        let result=physical.allowed_direct_source(ip).then(||enrolled.verify_proof(&id,&proof)).flatten();
+                        Box::pin(async move{result})
+                    }),Arc::new(move|ip,id,digest|
+                        ip.is_none_or(|source|direct.allowed_direct_source(source)) && active.matches(id,digest)))
+                }else{adapter};
+                // Automatic bridge retired. Authenticated chat and attachment routes remain.
+                adapter
+            }else{adapter}
+        }else{adapter};
+        let native_login_enabled=!passwordless&&std::env::args().skip(5).any(|v|v=="--with-device-login");
+        Some(if passwordless{adapter.without_manual_pairing()}else if native_login_enabled{adapter.with_credentials(Arc::new(move|username,password|{
+            let shared=login_app.clone();
+            Box::pin(async move{
+                let _guard=shared.login_slot.try_lock().map_err(|_|StatusCode::TOO_MANY_REQUESTS)?;
+                let a=shared.clone();
+                tokio::task::spawn_blocking(move||a.auth.as_ref().is_some_and(|auth|auth_ok(auth,&password,&username))).await.map_err(|_|StatusCode::SERVICE_UNAVAILABLE)
+            })
+        }))}else{adapter})
+    }else{None};
+    let web = axum_server::bind(addr).acceptor(entry::Entry::new(tls.clone(),scope,a.clone())).serve(router_with_receiver_control(a.clone(),scope,messaging.clone(),receiver_control).into_make_service_with_connect_info::<SocketAddr>());
+    let proxy_scope=network::Scope{port:if production{18450}else{19450},private:false};
+    let proxy=async {if serve_enabled {let listener=tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST,proxy_scope.port)).await?;axum::serve(listener,router_with_receiver_control(a.clone(),proxy_scope,messaging.clone(),receiver_control).into_make_service_with_connect_info::<SocketAddr>()).await}else{std::future::pending::<std::io::Result<()>>().await}};
+    if bundled {
+        let local_addr=SocketAddr::from((Ipv4Addr::LOCALHOST,local_scope.port));
+        let local_socket=std::net::TcpListener::bind(local_addr)?;
+        local_socket.set_nonblocking(true)?;
+        let app=axum_server::from_tcp_rustls(local_socket,tls)?.serve(router_with_receiver_control(a.clone(),local_scope,messaging.clone(),receiver_control).into_make_service_with_connect_info::<SocketAddr>());
+        tokio::try_join!(web,app,proxy)?;
+    } else {tokio::try_join!(web,proxy)?;}
     Ok(())
 }
 #[cfg(test)]
 mod tests{
+    #[tokio::test]
+    #[ignore = "requires the enrolled ZTE device; reads sealed-file metadata only"]
+    async fn archive_http_real_device() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let root = std::env::temp_dir().join(format!("wd-archive-http-{}", random_token()));
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::write(root.join("data/zte-native.json"), json!({
+            "active":true, "ops_token":"fixture_token_not_used_0000000001", "media_path":"fixture_only"
+        }).to_string()).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let scope=network::Scope {port:addr.port(),private:false};
+        let token=random_token();
+        let sessions=HashMap::from([(token.clone(), Instant::now()+Duration::from_secs(150))]);
+        let a=Arc::new(App {
+            scope,root:root.clone(),assets:root.clone(),page:String::new(),auth:None,flutter_home:false,passwordless:true,
+            sessions:Mutex::new(sessions),limits:Mutex::new(Attempt{count:0,until:Instant::now()}),
+            login_slot:Mutex::new(()),snapshot:RwLock::new(Value::Null),ops:Arc::new(operations::Queue::new(false)),
+            devices:devices::DeviceState::default(),virtual_view:vscreen::Virtual::default(),
+        });
+        let serve=tokio::spawn(async move {
+            axum::serve(listener,router(a,scope,None).into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
+        });
+        async fn request(addr:SocketAddr, cookie:Option<&str>, site:&str)->String{
+            let mut s=tokio::net::TcpStream::connect(addr).await.unwrap();
+            let mut req=format!("GET /api/services/obs-camera/native/archive HTTP/1.0\r\nHost: {addr}\r\nSec-Fetch-Site: {site}\r\nConnection: close\r\n");
+            if let Some(c)=cookie {req.push_str(&format!("Cookie: __Host-wd-rust={c}\r\n"));}
+            req.push_str("\r\n");
+            s.write_all(req.as_bytes()).await.unwrap();
+            let mut out=String::new();
+            tokio::time::timeout(Duration::from_secs(6),s.read_to_string(&mut out)).await.unwrap().unwrap();
+            out
+        }
+        assert_eq!(request(addr,None,"same-origin").await.split_whitespace().nth(1),Some("401"));
+        assert_eq!(request(addr,Some(&token),"cross-site").await.split_whitespace().nth(1),Some("403"));
+        let mut data=None;
+        for _ in 0..44{
+            let reply=request(addr,Some(&token),"same-origin").await;
+            match reply.split_whitespace().nth(1){
+                Some("200")=>{
+                    let (headers,body)=reply.split_once("\r\n\r\n").unwrap();
+                    assert!(headers.to_ascii_lowercase().contains("cache-control: no-store"));
+                    data=Some(serde_json::from_str::<Value>(body).unwrap());break
+                }
+                Some("503")=>tokio::time::sleep(Duration::from_millis(250)).await,
+                code=>panic!("unexpected archive status: {code:?}"),
+            }
+        }
+        let data=data.expect("device archive did not become available");
+        let count=data["count"].as_u64().unwrap();
+        let rows=data["entries"].as_array().unwrap();
+        assert!(count>0 && rows.len() as u64==count.min(240));
+        assert!(rows.iter().all(|r|r.as_object().is_some_and(|o|o.len()<=3 && o.keys().all(|key|matches!(key.as_str(),"start"|"bytes"|"playbackId")))&&r["bytes"].as_u64().is_some_and(|n|n>0)));
+        assert!(rows.windows(2).all(|w|w[0]["start"].as_str()>=w[1]["start"].as_str()));
+        let id=rows[0]["playbackId"].as_str().expect("playback ID");
+        let path=format!("/api/services/obs-camera/native/archive/{id}");
+        async fn clip_request(addr:SocketAddr,method:&str,path:&str,headers:&str)->String{
+            let mut s=tokio::net::TcpStream::connect(addr).await.unwrap();
+            s.write_all(format!("{method} {path} HTTP/1.0\r\nHost: {addr}\r\nConnection: close\r\n{headers}\r\n").as_bytes()).await.unwrap();
+            let mut out=String::new();
+            tokio::time::timeout(Duration::from_secs(8),s.read_to_string(&mut out)).await.unwrap().unwrap();
+            out
+        }
+        let signed=format!("Cookie: __Host-wd-rust={token}\r\n");
+        let seek=format!("{signed}Range: bytes=4-7\r\n");
+        assert_eq!(clip_request(addr,"GET",&path,"Range: bytes=4-7\r\n").await.split_whitespace().nth(1),Some("401"));
+        assert_eq!(clip_request(addr,"GET",&path,&format!("{seek}Sec-Fetch-Site: cross-site\r\n")).await.split_whitespace().nth(1),Some("403"));
+        assert_eq!(clip_request(addr,"GET",&path,&signed).await.split_whitespace().nth(1),Some("416"));
+        let head=clip_request(addr,"HEAD",&path,&signed).await;
+        assert_eq!(head.split_whitespace().nth(1),Some("200"));
+        assert!(head.to_ascii_lowercase().contains("accept-ranges: bytes"));
+        let response=clip_request(addr,"GET",&path,&seek).await;
+        assert_eq!(response.split_whitespace().nth(1),Some("206"));
+        let (headers,body)=response.split_once("\r\n\r\n").unwrap();
+        assert!(headers.to_ascii_lowercase().contains("content-range: bytes 4-7/"));
+        assert!(headers.to_ascii_lowercase().contains("private, no-store"));
+        assert_eq!(body,"ftyp");
+        println!("Archive route checks passed; {count} total clips, {} returned.",rows.len());
+        if let Some(web)=std::env::var_os("WD_BROWSER_ARCHIVE_FIXTURE") {
+            let result=tokio::task::spawn_blocking(move || {
+                #[cfg(windows)]
+                use std::os::windows::process::CommandExt;
+                let mut node=std::process::Command::new("node");
+                #[cfg(windows)]
+                node.creation_flags(0x08000000);
+                node.current_dir(web).arg("playback-real.mjs")
+                    .env("WD_BROWSER_ARCHIVE_PORT",addr.port().to_string())
+                    .env("WD_BROWSER_ARCHIVE_SESSION",token)
+                    .output().unwrap()
+            }).await.unwrap();
+            println!("{}",String::from_utf8_lossy(&result.stdout));
+            assert!(result.status.success(),"browser test failed: {}",String::from_utf8_lossy(&result.stderr));
+        }
+        serve.abort();
+        std::fs::remove_file(root.join("data/zte-native.json")).unwrap();
+        std::fs::remove_dir(root.join("data")).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn proxy_http_lifecycle_isolated() {
+        use tokio::io::{AsyncReadExt,AsyncWriteExt};
+        let root=std::env::temp_dir().join(format!("wd-proxy-http-{}",random_token()));
+        std::fs::create_dir(&root).unwrap();
+        let marker=root.join("proxy.supervisor");
+        std::fs::write(&marker,now().to_string()).unwrap();
+        let service=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port=service.local_addr().unwrap().port();
+        let fixture_root=root.clone();
+        let node_fixture=std::env::var_os("WD_PROXY_NODE_FIXTURE");
+        struct TestChild(std::process::Child);
+        impl Drop for TestChild {
+            fn drop(&mut self){ let _=self.0.kill(); let _=self.0.wait(); }
+        }
+        let mut external=node_fixture.map(|fixture|{
+            #[cfg(windows)]
+            use std::os::windows::process::CommandExt;
+            let mut node=std::process::Command::new("node");
+            #[cfg(windows)]
+            node.creation_flags(0x08000000);
+            TestChild(node.arg(fixture).arg(&root).arg(port.to_string()).spawn().unwrap())
+        });
+        let worker=if external.is_some(){drop(service);None}else{Some(tokio::spawn(async move {
+            let mut server=Some(service);
+            let mut restart=None;
+            let mut start_after=0;
+            loop{
+                let generation=std::fs::read_to_string(fixture_root.join("proxy.restart")).ok();
+                if generation!=restart{
+                    restart=generation;
+                    server=None;
+                    start_after=now()+900;
+                }
+                if fixture_root.join("proxy.paused").exists(){server=None;}
+                else if server.is_none()&&now()>=start_after{server=tokio::net::TcpListener::bind(("127.0.0.1",port)).await.ok();}
+                if let Some(listener)=&server{
+                    if let Ok(Ok((mut sock,_)))=tokio::time::timeout(Duration::from_millis(60),listener.accept()).await{
+                        tokio::spawn(async move{
+                            let mut bytes=[0;512];
+                            let _=sock.read(&mut bytes).await;
+                            let _=sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                        });
+                    }
+                }else{tokio::time::sleep(Duration::from_millis(60)).await;}
+            }
+        }))};
+        if external.is_some(){
+            tokio::time::timeout(Duration::from_secs(5),async{
+                while tokio::net::TcpStream::connect(("127.0.0.1",port)).await.is_err(){tokio::time::sleep(Duration::from_millis(60)).await;}
+            }).await.unwrap();
+        }
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr=listener.local_addr().unwrap();
+        let scope=network::Scope{port:addr.port(),private:false};
+        let session=random_token();
+        let form=random_token();
+        let app=Arc::new(App{
+            scope,root:root.clone(),assets:root.clone(),page:String::new(),auth:None,flutter_home:false,passwordless:true,
+            sessions:Mutex::new(HashMap::from([(session.clone(),Instant::now()+Duration::from_secs(60))])),
+            limits:Mutex::new(Attempt{count:0,until:Instant::now()}),login_slot:Mutex::new(()),
+            snapshot:RwLock::new(json!({"at":now(),"services":[{"id":"codex-proxy","name":"Codex Proxy","status":"healthy"}]})),
+            ops:Arc::new(operations::Queue::for_proxy_fixture(root.clone(),port)),
+            devices:devices::DeviceState::default(),virtual_view:vscreen::Virtual::default(),
+        });
+        let queue=app.ops.clone();
+        let web=tokio::spawn(async move{
+            axum::serve(listener,router(app,scope,None).into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
+        });
+        async fn post(addr:SocketAddr,session:Option<&str>,form:&str,action:&str,site:&str)->u16{
+            let body=format!("action={action}&form_token={form}");
+            let cookie=session.map(|s|format!("Cookie: __Host-wd-rust={s}; __Host-wd-rust-form={form}\r\n")).unwrap_or_default();
+            let req=format!("POST /api/services/codex-proxy/action HTTP/1.0\r\nHost: {addr}\r\nSec-Fetch-Site: {site}\r\n{cookie}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+            let mut connection=tokio::net::TcpStream::connect(addr).await.unwrap();
+            connection.write_all(req.as_bytes()).await.unwrap();
+            let mut response=String::new();
+            tokio::time::timeout(Duration::from_secs(8),connection.read_to_string(&mut response)).await.unwrap().unwrap();
+            response.split_whitespace().nth(1).unwrap().parse().unwrap()
+        }
+        async fn done(queue:&operations::Queue){
+            tokio::time::timeout(Duration::from_secs(5),async{
+                loop{
+                    match queue.current().await["state"].as_str(){
+                        Some("done")=>break,
+                        Some("error")=>panic!("proxy did not verify"),
+                        _=>tokio::time::sleep(Duration::from_millis(80)).await,
+                    }
+                }
+            }).await.unwrap();
+        }
+        assert_eq!(post(addr,None,&form,"stop","same-origin").await,401);
+        assert_eq!(post(addr,Some(&session),&form,"stop","cross-site").await,403);
+        assert_eq!(post(addr,Some(&session),&form,"start","same-origin").await,409);
+        for (action,state) in [("stop",codex_proxy_intent::State::Stopped),("start",codex_proxy_intent::State::Running),("restart",codex_proxy_intent::State::Running)]{
+            assert_eq!(post(addr,Some(&session),&form,action,"same-origin").await,202,"{action}");
+            done(&queue).await;
+            assert_eq!(queue.proxy_state(&root).await,state);
+        }
+        web.abort();if let Some(worker)=worker{worker.abort();}
+        if let Some(child)=external.as_mut(){
+            std::fs::write(root.join("fixture.exit"),b"exit").unwrap();
+            assert!(child.0.wait().unwrap().success());
+            std::fs::remove_file(root.join("fixture.exit")).unwrap();
+        }
+        for file in ["proxy.supervisor","proxy.restart"]{std::fs::remove_file(root.join(file)).unwrap();}
+        if node_fixture_cleanup(&root) {std::fs::remove_file(root.join("proxy.restarted")).unwrap();}
+        fn node_fixture_cleanup(root:&std::path::Path)->bool {root.join("proxy.restarted").is_file()}
+        std::fs::remove_dir(root).unwrap();
+    }
+
     use super::*;
+    #[tokio::test]
+    async fn flip2_lifecycle_runs_through_console_endpoint(){
+        use tokio::io::{AsyncReadExt,AsyncWriteExt};
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr=listener.local_addr().unwrap();
+        let scope=network::Scope{port:addr.port(),private:false};
+        let session=random_token();
+        let form=random_token();
+        let db=wd_messaging_rust::Store::new(rusqlite::Connection::open_in_memory().unwrap()).unwrap();
+        let messaging=wd_messaging_rust::routes::Adapter::new(db,Arc::new(|ip,_|ip.is_loopback()),Arc::new(|_,_|Box::pin(async{false})));
+        let root=std::env::temp_dir();
+        let app=Arc::new(App{
+            scope,root:root.clone(),assets:root,page:String::new(),auth:None,flutter_home:false,passwordless:true,
+            sessions:Mutex::new(HashMap::from([(session.clone(),Instant::now()+Duration::from_secs(60))])),
+            limits:Mutex::new(Attempt{count:0,until:Instant::now()}),login_slot:Mutex::new(()),
+            snapshot:RwLock::new(json!({"at":now(),"services":[{"id":"receiver","status":"unknown"}]})),
+            ops:Arc::new(operations::Queue::new(true)),
+            devices:devices::DeviceState::default(),virtual_view:vscreen::Virtual::default(),
+        });
+        let api=router_with_receiver_control(app,scope,Some(messaging.clone()),true);
+        let web=tokio::spawn(async move{
+            axum::serve(listener,api.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
+        });
+        async fn req(addr:SocketAddr,session:Option<&str>,form:&str,action:Option<&str>,site:&str)->(u16,String){
+            let body=action.map(|a|format!("action={a}&form_token={form}")).unwrap_or_default();
+            let cookie=session.map(|s|format!("Cookie: __Host-wd-rust={s}; __Host-wd-rust-form={form}\r\n")).unwrap_or_default();
+            let endpoint=if action.is_some(){"POST /api/services/receiver/action"}else{"GET /api/status"};
+            let wire=format!("{endpoint} HTTP/1.0\r\nHost: {addr}\r\nSec-Fetch-Site: {site}\r\n{cookie}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+            let mut sock=tokio::net::TcpStream::connect(addr).await.unwrap();
+            sock.write_all(wire.as_bytes()).await.unwrap();
+            let mut reply=String::new();
+            tokio::time::timeout(Duration::from_secs(5),sock.read_to_string(&mut reply)).await.unwrap().unwrap();
+            (reply.split_whitespace().nth(1).unwrap().parse().unwrap(),reply.split_once("\r\n\r\n").unwrap().1.to_owned())
+        }
+        assert_eq!(req(addr,None,&form,Some("stop"),"same-origin").await.0,401);
+        assert_eq!(req(addr,Some(&session),&form,Some("stop"),"cross-site").await.0,403);
+        assert_eq!(req(addr,Some(&session),&form,Some("start"),"same-origin").await.0,409);
+        for (action,state,paused) in [("stop","stopped",true),("start","healthy",false),("restart","healthy",false)] {
+            assert_eq!(req(addr,Some(&session),&form,Some(action),"same-origin").await.0,202);
+            tokio::time::timeout(Duration::from_secs(5),async{
+                loop {
+                    let (code,body)=req(addr,Some(&session),&form,None,"same-origin").await;
+                    assert_eq!(code,200);
+                    let snap:Value=serde_json::from_str(&body).unwrap();
+                    assert!(snap["controls"].as_array().unwrap().contains(&json!("receiver")));
+                    match snap["operation"]["state"].as_str(){
+                        Some("done")=>{assert_eq!(snap["services"][0]["status"],state);break;}
+                        Some("error")=>panic!("transfer did not settle"),
+                        _=>tokio::time::sleep(Duration::from_millis(30)).await,
+                    }
+                }
+            }).await.unwrap();
+            assert_eq!(messaging.transfer_paused().await,paused);
+        }
+        web.abort();
+    }
+
     #[test]fn tokens_are_scoped(){let t=random_token();assert!(token_valid(&t));assert!(cookie("__Host-wd-rust",&t,1).contains("Secure; HttpOnly; SameSite=Strict"));assert!(!token_valid("known")); }
     #[test]fn rejects_paths(){assert!(asset_mime("FlipTools-B4oPFl7z.js").is_some());for p in ["../escape.js","a/../x.css","a..x.js","a\\x.js","home.html"]{assert!(asset_mime(p).is_none());}}
+    #[test]fn modern_message_status_distinguishes_readiness(){
+        assert_eq!(message_receiver_status(Some(true))["status"],"healthy");
+        assert_eq!(message_receiver_status(Some(false))["status"],"degraded");
+        assert_eq!(message_receiver_status(None)["status"],"unknown");
+        assert_eq!(message_receiver_status(Some(true))["id"],"receiver");
+    }
     #[test]fn rejects_cyclic_config(){let c:Catalog=serde_json::from_value(json!({"services":[{"id":"one","name":"one","parentId":"two","port":1234},{"id":"two","name":"two","parentId":"one","port":1235}]})).unwrap();assert!(!validate(&c));}
     #[test]fn rejects_wrong_host_and_origin(){let mut h=HeaderMap::new();h.insert(header::HOST,axum::http::HeaderValue::from_static("127.0.0.1:19446"));
         assert!(host_allowed(&h));h.insert(header::ORIGIN,axum::http::HeaderValue::from_static("null"));assert!(!same_origin(&h));h.insert("sec-fetch-site",axum::http::HeaderValue::from_static("same-origin"));assert!(same_origin(&h));h.insert("sec-fetch-site",axum::http::HeaderValue::from_static("cross-site"));assert!(!same_origin(&h));h.insert(header::HOST,axum::http::HeaderValue::from_static("example.com:19446"));assert!(!host_allowed(&h));}
+}
+
+#[cfg(any(test,feature="dav-fixture"))]
+mod dav_transport;
+
+#[cfg(any(test,feature="dav-fixture"))]
+mod dav_workers;
+
+
+fn dav_fixture_routes()->Router<Shared>{
+ let router=Router::new();
+ #[cfg(feature="dav-fixture")]
+ let router=router.route("/api/webdav/mounts/{id}/contents",get(dav_mounts::contents)).route("/api/webdav/mounts/{id}/download",get(dav_mounts::download));
+ router
 }

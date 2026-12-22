@@ -1,9 +1,10 @@
+import MeterPanel from './meter-panel'
 import {consoleFetch} from './console-session.ts'
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {Alert,Button,Collapse,Descriptions,Flex,Input,List,Modal,ConfirmModal,Select,Space,Tabs,Tag,Typography} from './shadcn-controls'
 import {callableModels,configuredIngresses,management,protocolLabels,requestRoutes,type Protocol} from './codex-proxy-inventory'
 type Usage={requests:number;failed:number;aborted:number;inputTokens:number;outputTokens:number;reportedTurns:number;lastAt:string|null;endpoints?:Record<string,Usage>}
-type ProxyKey={revealable?:boolean;id:string;label:string;revokedAt:string|null;usage:Usage}
+type ProxyKey={createdAt?:string|null;revealable?:boolean;id:string;label:string;revokedAt:string|null;usage:Usage}
 type Status={legacyRevealable?:boolean;legacyUsage?:Usage;recent?:Audit[];recentLimit?:number;keys:ProxyKey[];supportedModels:string[];efforts:string[];persisted:boolean;config:{defaultModel:string;runtime:string;effortByModel:Record<string,string>}}
 const ingresses=configuredIngresses({
  'easytier.invalid':import.meta.env.VITE_WD_EASYTIER_HOST,
@@ -102,6 +103,19 @@ function InventoryPanel({status,stale}:{status?:Status;stale:boolean}){
   <Typography.Text type="secondary">管理员接口只在 Big 回环监听：{management.upstream}。Watchdog 通过自己的登录态和服务器端桥接访问它（{management.watchDog}），推理客户端不可用此接口。原默认 Key 沿用原来的推理路由；这里不读取或显示密钥。</Typography.Text>
  </Space>
 }
+function KeyActions({item,disabled,mutate}:{item:ProxyKey;disabled:boolean;mutate:(path:string,fields:Record<string,string>)=>Promise<void>}){
+ const [editing,edit]=useState(false),[label,setLabel]=useState(item.label)
+ const id=item.id
+ return <>
+ <span>创建于 {item.createdAt?new Date(item.createdAt).toLocaleString():'未知'}</span>
+ {!editing?<Button size="small" disabled={disabled} onClick={()=>{setLabel(item.label);edit(true)}}>重命名</Button>:<>
+ <Input aria-label="新名称" maxLength={64} value={label} onChange={e=>setLabel(e.target.value)}/>
+ <Button disabled={disabled||!label.trim()} onClick={()=>{void mutate('/update-key',{id,label:label.trim()});edit(false)}}>保存</Button>
+ <Button onClick={()=>edit(false)}>取消</Button></>}
+ {item.revokedAt&&<><Button size="small" disabled={disabled} onClick={()=>void mutate('/update-key',{id,enabled:'true'})}>重新启用</Button>
+ <ConfirmModal danger title="永久删除已停用的 Key？" description="删除后无法重新启用。已记录的请求统计仍保留。" okText="删除" cancelText="取消" onConfirm={()=>mutate('/delete-key',{id})}><Button size="small" danger disabled={disabled}>删除</Button></ConfirmModal></>}
+ </>
+}
 export default function CodexProxyPanel(){
  const [status,setStatus]=useState<Status>(),[error,setError]=useState(''),[label,setLabel]=useState(''),[busy,setBusy]=useState(false)
  const [tab,setTab]=useState('keys'),[auditKey,setAuditKey]=useState<string>();
@@ -168,13 +182,7 @@ export default function CodexProxyPanel(){
    {key:'keys',label:'Key 与用量',children:<Space direction="vertical" style={{width:'100%'}}>
     <Typography.Text type="secondary">按 Key 计数。Token 只显示上游实报值，不记录请求和回复正文。</Typography.Text>
     <Typography.Text type="secondary">已有 Key 的显示和复制仅限 Big 的 localhost / 127.0.0.1 管理入口；仅存摘要的历史 Key 无法恢复。</Typography.Text>
-    <section aria-label="默认（原始 Key）">
-     <Flex wrap="wrap" gap={8} align="center">
-      <Typography.Text strong>默认（原始 Key）</Typography.Text><Tag>只读</Tag>
-      {secretButtons('legacy-default',!error&&status?.legacyRevealable===true)}
-     </Flex>
-     {status?.legacyUsage&&summary(status.legacyUsage)}
-    </section>
+
     {secretNotice&&!newKey&&!shown&&<span role="status">{secretNotice}</span>}
     {status&&!status.persisted&&<Alert type="warning" message="代理暂未确认统计已经写入磁盘。"/>}
     <Flex wrap="wrap" gap={8}>
@@ -185,17 +193,19 @@ export default function CodexProxyPanel(){
     <List size="small" locale={{emptyText:status?'暂无已分发的 Key':'正在读取代理管理状态'}} dataSource={status?.keys??[]} renderItem={key=><List.Item key={key.id}>
      <Space direction="vertical" style={{width:'100%'}}>
       <Flex wrap="wrap" gap={8} align="center">
-       <Typography.Text strong>{key.label}</Typography.Text><Tag>{key.revokedAt?'已撤销':'有效'}</Tag>
+       <KeyActions item={key} disabled={!authorized||busy||!!error} mutate={mutate}/>
+       <Typography.Text strong>{key.label}</Typography.Text><Tag>{key.revokedAt?'已停用':'有效'}</Tag>
        <Button size="small" onClick={()=>setSelected(selected===key.id?undefined:key.id)}>{selected===key.id?'收起用量':'查看用量'}</Button>
        <Button size="small" onClick={()=>{clearSecrets();setAuditKey(key.id);setTab('audit')}}>查看逐次明细</Button>
        {secretButtons(key.id,!error&&!key.revokedAt&&key.revealable===true)}
        {!key.revealable&&<Typography.Text type="secondary">没有可恢复的原值</Typography.Text>}
-       {!key.revokedAt&&<ConfirmModal danger title="撤销这个 Key？" description="使用它的客户端将无法再调用，历史计数保留。" okText="撤销" cancelText="取消" onConfirm={()=>mutate('/revoke-key',{id:key.id})}><Button size="small" danger disabled={!authorized||busy||!!error}>撤销</Button></ConfirmModal>}
+       {!key.revokedAt&&<ConfirmModal danger title="停用这个 Key？" description="使用它的客户端将无法再调用，历史计数保留。" okText="停用" cancelText="取消" onConfirm={()=>mutate('/revoke-key',{id:key.id})}><Button size="small" danger disabled={!authorized||busy||!!error}>停用</Button></ConfirmModal>}
       </Flex>
       {selected===key.id&&<>{summary(key.usage)}{Object.entries(key.usage.endpoints??{}).map(([endpoint,usage])=><section key={endpoint}><Typography.Text strong>{endpoint}</Typography.Text>{summary(usage)}</section>)}</>}
      </Space>
     </List.Item>}/>
    </Space>},
+   {key:'usage',label:'用量与额度',children:<MeterPanel api={proxyRequest} keys={status?.keys??[]} models={status?.supportedModels??[]}/>},
    {key:'audit',label:'逐次调用明细',children:<AuditPanel rows={status?.recent} keys={status?.keys??[]} limit={status?.recentLimit} initialKey={auditKey} reload={()=>void refresh()}/>},
    {key:'api',label:'API 类型与参数',children:<>
     {status&&<Descriptions size="small" column={1} items={[

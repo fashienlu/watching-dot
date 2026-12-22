@@ -13,15 +13,23 @@ namespace WatchingDot;
 
 internal record Service(string Id, string Name, string Status, string Label, string? Detail);
 internal record Snapshot(long At, Service[] Services, string[] Controls);
-internal record Reply(bool Ok, bool Web, string? Url, Snapshot? Snapshot, string? Error, string? User, string? Password);
+internal record Reply(bool Ok, bool Web, string? Url, Snapshot? Snapshot, string? Error, string? User, string? Password, long Cursor=0, JsonElement? Ack=null, JsonElement[]? Events=null, bool More=false, long PolicyRev=0);
 
 internal sealed class DesktopSession : IAsyncDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly SemaphoreSlim gate = new(1);
     private Process? owned;
+    private readonly BigMessages big=new();
+    internal BigMessages Messages => Direct?big:throw new InvalidOperationException();
+    internal bool Direct {get;private set;}
+    internal string? MessagePeer => Direct?big.Peer:Environment.GetEnvironmentVariable("WD_FLIP2_PEER_ID");
+    internal async Task ConnectMessages(){Direct=true;await big.Connect(CancellationToken.None);}
+    internal Task<Reply> MessageAsync(object request,CancellationToken ct)=>
+        Direct?big.Send(request,ct):SendAsync(request).WaitAsync(ct);
     private bool disposed;
     public string Fingerprint { get; private set; } = "";
+    internal byte[] Certificate { get; private set; } = Array.Empty<byte>();
     public int ProcessId => owned?.Id ?? 0;
 
     private async Task<Reply> InitializeAsync()
@@ -34,6 +42,8 @@ internal sealed class DesktopSession : IAsyncDisposable
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardInputEncoding = utf8, StandardOutputEncoding = utf8
         };
+        if(Array.IndexOf(Environment.GetCommandLineArgs(),"--preview-captures")>=0)
+            start.Environment["LOCALAPPDATA"]=Directory.CreateTempSubdirectory("wd-desktop-capture-").FullName;
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         var san = new SubjectAlternativeNameBuilder();
@@ -44,6 +54,7 @@ internal sealed class DesktopSession : IAsyncDisposable
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.1") }, false));
         var now = DateTimeOffset.UtcNow;
         using var cert = request.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(7));
+        Certificate = cert.RawData;
         Fingerprint = cert.GetCertHashString(HashAlgorithmName.SHA256);
         owned = Process.Start(start) ?? throw new IOException();
         owned.BeginErrorReadLine(); // Drain without retaining or displaying sensitive output.
@@ -116,7 +127,7 @@ internal sealed class DesktopSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await gate.WaitAsync();
-        try { disposed = true; await StopAsync(true); }
+        try { disposed = true; big.Dispose(); await StopAsync(true); }
         finally { gate.Release(); }
     }
 }

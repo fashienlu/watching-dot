@@ -3,9 +3,13 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <application android:label="Watching Dot" android:allowBackup="false" android:usesCleartextTraffic="false"
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>
+    <application android:name="dev.watchingdot.wd_android.WdApp" android:label="Watching Dot" android:allowBackup="false" android:usesCleartextTraffic="false"
         android:icon="@drawable/wd_launcher" android:roundIcon="@drawable/wd_launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <receiver android:name="dev.watchingdot.wd_android.WdExpiry" android:exported="false"/>
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize" android:resizeableActivity="true">
             <intent-filter>
@@ -21,5 +25,6 @@
         </service>
         <service android:name="dev.watchingdot.wd_android.WdJobService" android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <service android:name="dev.watchingdot.wd_android.WdMessagingService" android:foregroundServiceType="remoteMessaging" android:exported="false"/>
     </application>
 </manifest>

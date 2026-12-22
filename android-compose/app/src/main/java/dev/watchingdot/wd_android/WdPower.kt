@@ -40,6 +40,8 @@ internal object WdPower {
             if(value)emptyList() else connections.toList().also{epoch++;connections.clear()}
         }
         if(!value){
+            WdMessagingService.stop(context)
+            WdNotices.reset(context)
             pending.forEach{runCatching{it.disconnect()}}
             context.getSystemService(JobScheduler::class.java).let{it.cancel(1704);it.cancel(1705)}
         }else WdClient.schedule(context)

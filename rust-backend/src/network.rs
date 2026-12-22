@@ -1,8 +1,8 @@
 use axum::{extract::{ConnectInfo,Request,State},http::{HeaderMap,HeaderValue,StatusCode,header},middleware::Next,response::{IntoResponse,Response}};
 use std::net::{IpAddr,Ipv4Addr,SocketAddr};
-use super::{Shared,CSP};
+use super::CSP;
 #[derive(Clone,Copy)]pub struct Scope{pub port:u16,pub private:bool}
-const HOSTS:[&str;2]=["127.0.0.1","localhost"];
+const HOSTS:[&str;7]=["127.0.0.1","localhost","big","192.168.3.100","192.168.3.17","10.1.1.1","100.117.125.75"];
 impl Scope{
  pub fn host(self,h:&HeaderMap)->bool{
     let mut items=h.get_all(header::HOST).iter();
@@ -27,15 +27,24 @@ fn normalize_authority(req:&mut Request)->bool{
  }
  if let Ok(v)=HeaderValue::from_str(&h2){req.headers_mut().insert(header::HOST,v);true}else{false}
 }
-pub async fn protect(State(a):State<Shared>,mut req:Request,next:Next)->Response{
+pub async fn protect(State(scope):State<Scope>,mut req:Request,next:Next)->Response{
+
  let peer=req.extensions().get::<ConnectInfo<SocketAddr>>().map(|v|v.0.ip());
- let mut r=if !peer.is_some_and(|p|a.scope.peer(p)){(StatusCode::FORBIDDEN,"Forbidden").into_response()}
- else if !normalize_authority(&mut req)||!a.scope.host(req.headers()){(StatusCode::MISDIRECTED_REQUEST,"Unknown console address").into_response()}
+ let mut r=if !peer.is_some_and(|p|scope.peer(p)){(StatusCode::FORBIDDEN,"Forbidden").into_response()}
+ else if !normalize_authority(&mut req){StatusCode::MISDIRECTED_REQUEST.into_response()}
+ else if matches!(scope.port,18450|19450) || super::entry::serve_host(req.headers()) || super::entry::proxy_headers(req.headers()) {
+    if !matches!(scope.port,18446|19446|18450|19450) || !req.extensions().get::<ConnectInfo<SocketAddr>>().is_some_and(|addr|super::entry::from_serve(req.headers(),addr.0)){StatusCode::FORBIDDEN.into_response()}else{next.run(req).await}
+ } else if !scope.host(req.headers()){(StatusCode::MISDIRECTED_REQUEST,"Unknown console address").into_response()}
  else{next.run(req).await};
  let csp=if r.status()==StatusCode::OK && r.extensions().get::<super::flutter_preview::FlutterHtml>().is_some(){super::flutter_preview::CSP}else{CSP};
+ let style_nonce=r.extensions().get::<super::desktop_react::WebStyleNonce>().map(|n| n.0.clone());
  let h=r.headers_mut();
  h.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
  for (k,v) in [("x-content-type-options","nosniff"),("x-frame-options","DENY"),("referrer-policy","same-origin"),("content-security-policy",csp)]{h.insert(k,HeaderValue::from_static(v));}
+ if let Some(nonce)=style_nonce {
+     let policy=CSP.replace("style-src 'self';",&format!("style-src 'self' 'nonce-{nonce}';"));
+     h.insert("content-security-policy",HeaderValue::from_str(&policy).expect("URL-safe style nonce"));
+ }
  r
 }
 #[cfg(test)]mod tests{
@@ -48,9 +57,10 @@ pub async fn protect(State(a):State<Shared>,mut req:Request,next:Next)->Response
  }
  #[test]fn rejects_public_peers_and_spoofed_host(){
   let s=Scope{port:18446,private:true};
-  for ip in ["127.0.0.1","192.168.3.254","10.1.1.2","100.64.0.1","100.127.255.2","::ffff:10.1.1.2"]{assert!(s.peer(ip.parse().unwrap()),"{ip}")}
-  for ip in ["8.8.8.8","192.0.2.10","10.1.2.2","100.63.1.1","100.128.1.1","::1"]{assert!(!s.peer(ip.parse().unwrap()),"{ip}")}
-  let mut h=HeaderMap::new();h.insert("host","localhost:18446".parse().unwrap());assert!(s.host(&h));
+  for ip in ["127.0.0.1","192.168.3.199","10.1.1.2","100.64.0.1","100.127.255.2","::ffff:10.1.1.2"]{assert!(s.peer(ip.parse().unwrap()),"{ip}")}
+  for ip in ["8.8.8.8","192.168.2.1","10.1.2.2","100.63.1.1","100.128.1.1","::1"]{assert!(!s.peer(ip.parse().unwrap()),"{ip}")}
+  let mut h=HeaderMap::new();h.insert("host","10.1.1.1:18446".parse().unwrap());assert!(s.host(&h));
   h.append("host","localhost:18446".parse().unwrap());assert!(!s.host(&h));
  }
 }
+

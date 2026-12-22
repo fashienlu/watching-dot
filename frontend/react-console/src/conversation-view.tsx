@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
+import {NoticeSender} from './notice-sender'
 import {Textarea} from './components/ui/textarea'
 import {Button,Input} from './shadcn-controls'
-import React,{useEffect,useRef,useState} from 'react'
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {readConversations,flip2Conversation,sendText,sendable,fetchFile,uploadFile,fileLimit,validName,type Entry,type Peer,type Attachment} from './conversation'
 import {validToken} from './actions'
 import {emptyNoticeFilters,noticeAt,noticeRange,noticeType,selectNotices,noticeGroups,type NoticeGroup} from './notice-filters'
@@ -14,22 +15,26 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
  const fileInput=useRef<HTMLInputElement|null>(null),fileRetry=useRef<{peer:string;file:File;id:string}|null>(null),downloadAbort=useRef<AbortController|null>(null)
  const cursor=useRef(0), write=useRef<AbortController|null>(null), retry=useRef<{peer:string;body:string;id:string}|null>(null)
  useEffect(()=>{
-  const c=new AbortController();let running=false
+  const c=new AbortController();let running=false,continuation=0
   async function load(){
    if(document.hidden||running||c.signal.aborted)return
-   running=true
+   window.clearTimeout(continuation);running=true
    try{
+    for(let page=0;page<8;page++){
     const p=await readConversations(cursor.current,AbortSignal.any([c.signal,AbortSignal.timeout(8000)]))
     if(c.signal.aborted)return
     cursor.current=p.next;setPeers(p.peers);setHidden(p.hidden);setFull(p.full);setReadError(false)
-    setEntries(old=>[...old,...p.entries].slice(-500))
+    if(p.entries.length)setEntries(old=>old.concat(p.entries))
+    if(!p.full||document.hidden)break
+    if(page===7)continuation=window.setTimeout(load,1200)
+    }
    }catch{if(!c.signal.aborted){cursor.current=0;setEntries([]);setPeers([]);setReadError(true)}}
    finally{running=false;if(!c.signal.aborted)setLoading(false)}
   }
   void load()
   const timer=window.setInterval(load,15000)
   document.addEventListener('visibilitychange',load)
-  return()=>{c.abort();window.clearInterval(timer);document.removeEventListener('visibilitychange',load)}
+  return()=>{c.abort();window.clearInterval(timer);window.clearTimeout(continuation);document.removeEventListener('visibilitychange',load)}
  },[tick])
  useEffect(()=>()=>{write.current?.abort();downloadAbort.current?.abort()},[])
  const locked=import.meta.env.VITE_WD_FLIP2_PEER_ID
@@ -43,19 +48,46 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
  const noticeApps=[...new Set(received.map(e=>e.app).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-CN'))
  const noticeTypes=[...new Set(received.map(noticeType))].sort((a,b)=>a.localeCompare(b,'zh-CN'))
  const noticePeers=[...new Set(received.map(e=>e.peer).filter(Boolean))]
- const shown=notificationsOnly?selectNotices(entries,hidden,filters):flip.shown
+ const chat=flip.shown.filter(e=>e.kind!=='notification'&&!e.id?.startsWith('wdack.')).map(e=>{
+  if(e.out&&e.id?.startsWith('wdnotice.')){
+   try{const v=JSON.parse(e.body.slice(5));return {...e,body:'WD 通知 · '+String(v.title)+' · '+String(v.body)}}catch{return {...e,body:'WD 通知 · 无法读取'}}
+  }
+  return e
+ })
+ const shown=notificationsOnly?selectNotices(entries,hidden,filters):chat
+ const [pageSize,setPageSize]=useState(80)
+ const visible=notificationsOnly?shown.slice(0,pageSize):shown.slice(-pageSize)
+ const pending=useRef<number|undefined>(undefined)
+ useLayoutEffect(()=>{
+  if(pending.current!==undefined){
+   const seq=pending.current
+   pending.current=undefined
+   jumpTo(seq)
+  }
+ },[pageSize])
  const [messageSearch,setMessageSearch]=useState(emptyMessageSearch)
  const [searchOpen,setSearchOpen]=useState(false)
  const [focusedMessage,setFocusedMessage]=useState<number>()
  const messageList=useRef<HTMLOListElement|null>(null)
- const matches=searchOpen&&isMessageSearch(messageSearch)?matchingMessages(flip.shown,messageSearch):[]
+  const followLatest=useRef(true)
+ useLayoutEffect(()=>{
+  const list=messageList.current
+  if(!notificationsOnly&&list&&followLatest.current)list.scrollTop=list.scrollHeight
+ },[chat.at(-1)?.seq,notificationsOnly])
+ const matches=searchOpen&&isMessageSearch(messageSearch)?matchingMessages(chat,messageSearch):[]
  function jumpTo(seq:number|undefined){
   if(seq===undefined)return
   const list=messageList.current, row=list?.querySelector<HTMLElement>('[data-seq="'+seq+'"]')
-  if(!list||!row)return
+  if(!list)return
+  if(!row){
+   const index=chat.findIndex(e=>e.seq===seq)
+   if(index>=0){pending.current=seq;setPageSize(chat.length-index+20)}
+   return
+  }
   setFocusedMessage(seq)
   list.scrollTo({top:Math.max(0,row.offsetTop-(list.clientHeight-row.offsetHeight)/2),behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})
   row.focus({preventScroll:true})
+  list.scrollIntoView({block:"nearest"})
  }
  async function submit(e:React.FormEvent){
   e.preventDefault()
@@ -99,7 +131,7 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
 
  const title=notificationsOnly?'收到的通知':'Flip 2 对话'
  const recipient='Flip 2'
- return <article aria-label={notificationsOnly?"历史通知列表":title} className="mt-4 max-w-2xl rounded-2xl border border-wd-line bg-wd-card p-4">
+ return <article aria-label={notificationsOnly?"历史通知列表":title} className="wd-thread mt-4 max-w-2xl rounded-2xl border border-wd-line bg-wd-card p-4">
   <div className="mb-3 flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">{title}</h2><Button htmlType="button" className="min-h-11 shrink-0 underline" onClick={()=>refresh(x=>x+1)}>{notificationsOnly?"刷新通知":"刷新对话"}</Button></div>
   {loading&&<p role="status">正在读取对话</p>}
   {readError&&<p role="alert">暂时无法读取对话，已清除页面上的旧记录。</p>}
@@ -124,7 +156,7 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
   {!notificationsOnly&&!loading&&!readError&&<div className="mb-3 rounded-xl border border-wd-line p-3">
    <div className="flex flex-wrap items-center gap-2">
     <Button htmlType="button" className="min-h-11" aria-expanded={searchOpen} onClick={()=>setSearchOpen(v=>!v)}>{searchOpen?'收起消息搜索':'搜索消息'}</Button>
-    <Button htmlType="button" className="min-h-11" disabled={latestMessage(flip.shown)===undefined} onClick={()=>jumpTo(latestMessage(flip.shown))}>回到最新消息</Button>
+    <Button htmlType="button" className="min-h-11" disabled={latestMessage(chat)===undefined} onClick={()=>jumpTo(latestMessage(chat))}>回到最新消息</Button>
    </div>
    {searchOpen&&<div className="mt-2 grid gap-2">
     <label className="grid gap-1">关键词<Input type="search" value={messageSearch.q} maxLength={100} placeholder="搜索正文或文件名" onChange={e=>setMessageSearch({...messageSearch,q:e.target.value})}/></label>
@@ -143,20 +175,12 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
    </div>}
   </div>}
 
-  {!notificationsOnly&&target&&<form className="grid gap-2" onSubmit={submit}>
-   <label className="grid gap-1">消息<Textarea rows={2} className="min-w-0 rounded-lg border border-wd-line bg-wd-card p-2" value={body} disabled={busy} onChange={e=>setBody(e.target.value)} /></label>
-   <Button htmlType="submit" className="wd-native-action min-h-11 justify-self-start rounded-lg border border-wd-line px-4 disabled:opacity-50" disabled={busy||!target||!sendable(body)||!validToken(csrf())}>{busy?'发送中':'发送消息'}</Button>
-   <div className="grid gap-2 border-t border-wd-line pt-2">
-    <label className="grid gap-1">选择附件（最多 8 MiB）<Input ref={fileInput} className="min-w-0 max-w-full py-2" type="file" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]);fileRetry.current=null}} /></label>
-    <Button htmlType="button" className="wd-native-action min-h-11 justify-self-start rounded-lg border border-wd-line px-4 disabled:opacity-50" disabled={busy||!target||!file||!validToken(csrf())} onClick={()=>void sendAttachment()}>发送附件</Button>
-   </div>
-
-  </form>}
   {notice&&<p role="status" className="my-2">{notice}</p>}
-  {full&&<p className="my-2">还有记录，可刷新继续读取。</p>}
+  {full&&<p className="my-2">正在同步更多历史记录…</p>}
   {!loading&&!readError&&!shown.length&&<p className="mt-3">暂无可见记录</p>}
-  <ol ref={messageList} className="relative mt-3 grid max-h-[32rem] gap-2 overflow-y-auto" aria-label={notificationsOnly?"通知记录":"对话记录"}>
-   {(notificationsOnly?noticeGroups(shown,groupMode):[{label:"",rows:shown}]).map(group=><React.Fragment key={group.label}>{group.label&&<li className="sticky top-0 rounded-md bg-wd-card px-2 py-1 text-sm font-semibold">{group.label} · {group.rows.length} 条</li>}{group.rows.map(e=><li key={e.seq} data-seq={e.seq} tabIndex={notificationsOnly?undefined:-1} className={`min-w-0 rounded-lg border border-wd-line p-2 ${focusedMessage===e.seq&&!notificationsOnly?"ring-2 ring-wd-line":""}`}>
+  {shown.length>pageSize&&<Button htmlType="button" className="min-h-11" onClick={()=>setPageSize(n=>n+80)}>加载更多记录 · {pageSize} / {shown.length}</Button>}
+  <ol ref={messageList} onScroll={e=>{const list=e.currentTarget;followLatest.current=list.scrollHeight-list.scrollTop-list.clientHeight<32}} className="relative mt-3 grid max-h-[32rem] gap-2 overflow-y-auto" aria-label={notificationsOnly?"通知记录":"对话记录"}>
+   {(notificationsOnly?noticeGroups(visible,groupMode):[{label:"",rows:visible}]).map(group=><React.Fragment key={group.label}>{group.label&&<li className="sticky top-0 rounded-md bg-wd-card px-2 py-1 text-sm font-semibold">{group.label} · {group.rows.length} 条</li>}{group.rows.map(e=><li key={e.seq} data-seq={e.seq} data-side={notificationsOnly?"notice":e.out?"sent":"received"} tabIndex={notificationsOnly?undefined:-1} className={`wd-bubble min-w-0 rounded-lg border border-wd-line p-2 ${focusedMessage===e.seq&&!notificationsOnly?"ring-2 ring-wd-line":""}`}>
     {notificationsOnly?<><p className="break-words text-sm font-semibold"><span aria-hidden="true">🔔 </span>{e.app||'未知应用'} · {peerName(e.peer)}</p>
     <dl className="grid gap-1 text-sm">
       <div><dt className="inline font-medium">类型：</dt><dd className="inline">{e.notificationType||"未提供"}</dd></div>
@@ -168,5 +192,15 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
     {e.attachment&&<Button htmlType="button" className="min-h-11 underline disabled:opacity-50" disabled={downloading} onClick={()=>void download(e.attachment!)}>下载附件</Button>}
    </li>)}</React.Fragment>)}
   </ol>
+  {!notificationsOnly&&target&&<NoticeSender key={target} target={target} csrf={csrf()} rows={chat}/>}
+  {!notificationsOnly&&target&&<form className="wd-compose grid gap-2" onSubmit={submit}>
+   <label className="grid gap-1">消息<Textarea rows={2} className="min-w-0 rounded-lg border border-wd-line bg-wd-card p-2" value={body} disabled={busy} onChange={e=>setBody(e.target.value)} /></label>
+   <Button htmlType="submit" className="wd-native-action min-h-11 justify-self-start rounded-lg border border-wd-line px-4 disabled:opacity-50" disabled={busy||!target||!sendable(body)||!validToken(csrf())}>{busy?'发送中':'发送消息'}</Button>
+   <div className="wd-files grid gap-2 border-t border-wd-line pt-2">
+    <label className="grid gap-1">选择附件（最多 8 MiB）<Input ref={fileInput} className="min-w-0 max-w-full py-2" type="file" disabled={busy} onChange={e=>{setFile(e.target.files?.[0]);fileRetry.current=null}} /></label>
+    <Button htmlType="button" className="wd-native-action min-h-11 justify-self-start rounded-lg border border-wd-line px-4 disabled:opacity-50" disabled={busy||!target||!file||!validToken(csrf())} onClick={()=>void sendAttachment()}>发送附件</Button>
+   </div>
+
+  </form>}
  </article>
 }

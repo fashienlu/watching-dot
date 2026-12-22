@@ -5,13 +5,14 @@ apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 def core = providers.environmentVariable('WD_ANDROID_CORE').get()
 def local = layout.buildDirectory.dir('generated/localCore')
 def stage = tasks.register('stageLocalCore', Sync) {
+    from('../../frontend/react-console/src/wd-notices.json') { into 'assets' }
     from(core) {
         include 'java/dev/watchingdot/wd_android/WdMesh.java'
         include 'jniLibs/arm64-v8a/libwd_android_core.so'
     }
     into local
     doLast {
-        assert fileTree(local).files.size() == 2 : 'Expected private route configuration and ARM64 Rust core'
+        assert fileTree(local).files.size() == 3 : 'Expected private route configuration and ARM64 Rust core'
     }
 }
 preBuild.dependsOn(stage)
@@ -23,10 +24,11 @@ android {
         ndk { abiFilters 'arm64-v8a' }
         minSdk 24
         targetSdk 36
-        versionCode 29
-        versionName '0.7.5-compose-preview'
+        versionCode 32
+        versionName '0.7.8-transport-preview'
     }
     sourceSets {
+        main.assets.srcDir(local.map { it.dir('assets') })
         main.java.srcDir(local.map { it.dir('java') })
         main.jniLibs.srcDir(local.map { it.dir('jniLibs') })
     }
@@ -38,6 +40,8 @@ android {
     kotlinOptions { jvmTarget = '17' }
 }
 dependencies {
+    implementation 'dev.chrisbanes.haze:haze:1.5.2'
+    implementation 'androidx.compose.animation:animation:1.8.2'
     implementation 'androidx.activity:activity-compose:1.10.1'
     implementation 'androidx.compose.material3:material3:1.3.2'
     implementation 'androidx.compose.foundation:foundation:1.8.2'

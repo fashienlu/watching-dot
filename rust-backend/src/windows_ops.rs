@@ -79,8 +79,42 @@ impl Windows {
     self.remove_hold(id).map_err(|_|())?;
     self.verified(id,true,70).await
  }
+ async fn act_dav_mount(&self,id:Service,a:Action)->Result<(),()>{
+    if matches!(a,Action::Restart|Action::Stop){self.stop(id).await?;}
+    if matches!(a,Action::Restart|Action::Start){self.start(id).await?;}
+    Ok(())
+ }
  pub async fn act(&self,id:Service,a:Action)->Result<(),()>{
+    if id==Service::DavGroup{
+       let targets=[Service::DavC,Service::DavD];
+       if targets.iter().any(|&mount|self.item(mount).is_none()){return Err(())}
+       let (c,d)=tokio::join!(self.act_dav_mount(Service::DavC,a),self.act_dav_mount(Service::DavD,a));
+       return if c.is_ok()&&d.is_ok(){Ok(())}else{Err(())}
+    }
     if self.item(id).is_none(){return Err(())}
+    if id==Service::Notifier{
+      let dispatch=|verb|super::vscreen::service_fallback(self.root.clone(),id.id(),verb);
+      let wait=|target:&'static [&'static str]|async move{
+         let deadline=Instant::now()+Duration::from_secs(40);
+         loop{
+            if super::probes::notifier_state(&self.root).is_some_and(|s|target.contains(&s.as_str())){return Ok(())}
+            if Instant::now()>=deadline{return Err(())}
+            sleep(Duration::from_millis(600)).await;
+         }
+      };
+      if matches!(a,Action::Restart|Action::Stop){
+         self.create_hold(id).map_err(|_|())?;
+         dispatch("stop").await.ok_or(())?;
+         wait(&["held"]).await?;
+      }
+      if matches!(a,Action::Restart|Action::Start){
+         let was_held=self.pending(id);
+         self.remove_hold(id).map_err(|_|())?;
+         if dispatch("start").await.is_none(){if was_held{let _=self.create_hold(id);}return Err(())}
+         wait(&["connected","waiting"]).await?;
+      }
+      return Ok(());
+    }
     if matches!(a,Action::Restart|Action::Stop){self.stop(id).await?;}
     if matches!(a,Action::Restart|Action::Start){self.start(id).await?;}
     Ok(())
@@ -112,3 +146,4 @@ mod tests {
         fs::remove_dir(p).unwrap();
     }
 }
+

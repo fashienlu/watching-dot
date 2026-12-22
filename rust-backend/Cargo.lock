@@ -1150,6 +1150,24 @@ dependencies = [
  "subtle",
  "tokio",
  "tokio-tungstenite",
+ "wd-messaging-rust",
+ "windows-sys 0.61.2",
+ "tokio-util",
+]
+
+[[package]]
+name = "wd-messaging-rust"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64",
+ "hex",
+ "rand 0.8.8",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
 ]
 
 [[package]]

@@ -56,3 +56,86 @@ pub async fn inbox(State(a):State<Shared>,h:HeaderMap,Query(p):Query<NoticeQuery
  use super::*;
  #[test]fn strips_non_uuid(){assert!(uuid("4b45687b-0819-41fa-a5a1-acf6e255a337"));assert!(!uuid("../not-a-id"))}
 }
+
+const MUTE_MARKER:&str="wd-windows-banners.off";
+fn banner_path(root:&Path)->std::io::Result<std::path::PathBuf>{
+    use std::os::windows::fs::MetadataExt;
+    let parent=root.parent().ok_or_else(||std::io::Error::other("missing service parent"))?;
+    let inbox=parent.join("MixFlip-Inbox");
+    let receipts=inbox.join(".receipts");
+    for d in [&inbox,&receipts]{
+        let m=std::fs::symlink_metadata(d)?;
+        if !m.is_dir() || m.file_attributes() & 0x400 != 0 {return Err(std::io::Error::other("unexpected receiver directory"))}
+    }
+    if receipts.canonicalize()? != parent.canonicalize()?.join("MixFlip-Inbox").join(".receipts"){
+        return Err(std::io::Error::other("unexpected receiver directory"));
+    }
+    Ok(receipts.join(MUTE_MARKER))
+}
+fn banners_enabled(p:&Path)->std::io::Result<bool>{
+    use std::os::windows::fs::MetadataExt;
+    match std::fs::symlink_metadata(p){
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(true),
+        Err(e)=>Err(e),
+        Ok(m) if m.is_file() && m.file_attributes()&0x400==0 => Ok(false),
+        _=>Err(std::io::Error::other("unexpected banner state")),
+    }
+}
+fn banner_state(p:&Path,set:Option<bool>)->std::io::Result<bool>{
+    if let Some(wanted)=set && banners_enabled(p)? != wanted {
+        if wanted{
+            match std::fs::remove_file(p){
+                Err(e) if e.kind()==std::io::ErrorKind::NotFound=>(),
+                other=>other?,
+            }
+        }else{
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(p){
+                Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>(),
+                other=>{other?;},
+            }
+        }
+    }
+    banners_enabled(p)
+}
+static BANNER_LOCK:Semaphore=Semaphore::const_new(1);
+async fn banner_response(a:Shared,set:Option<bool>)->Response{
+    let Ok(permit)=BANNER_LOCK.try_acquire() else{return StatusCode::TOO_MANY_REQUESTS.into_response()};
+    let root=a.root.clone();
+    let op=tokio::task::spawn_blocking(move||{let _permit=permit;banner_path(&root).and_then(|p|banner_state(&p,set))});
+    match tokio::time::timeout(Duration::from_secs(2),op).await{
+        Ok(Ok(Ok(enabled)))=>([(axum::http::header::CACHE_CONTROL,"no-store")],Json(json!({"enabled":enabled}))).into_response(),
+        _=>StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+pub async fn get_banners(State(a):State<Shared>,h:HeaderMap)->Response{
+    if !super::same_origin(&h){return StatusCode::FORBIDDEN.into_response()}
+    if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
+    banner_response(a,None).await
+}
+#[derive(Deserialize)]#[serde(deny_unknown_fields)]struct BannerChange{enabled:bool}
+pub async fn set_banners(State(a):State<Shared>,h:HeaderMap,body:axum::body::Bytes)->Response{
+    if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
+    if !h.get("x-wd-csrf").and_then(|v|v.to_str().ok()).is_some_and(|v|super::csrf(&h,v)){
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if body.len()>128 || !h.get("content-type").and_then(|x|x.to_str().ok()).is_some_and(|x|x.split(';').next()==Some("application/json")){
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Ok(change)=serde_json::from_slice::<BannerChange>(&body) else{return StatusCode::BAD_REQUEST.into_response()};
+    banner_response(a,Some(change.enabled)).await
+}
+#[cfg(test)]
+#[test]
+fn banner_marker_is_persistent_idempotent_and_does_not_touch_history(){
+    let folder=std::env::temp_dir().join(format!("wd-banner-{}-{}",std::process::id(),now()));
+    std::fs::create_dir(&folder).unwrap();
+    let flag=folder.join(MUTE_MARKER);
+    let archive=folder.join("synthetic-history");
+    std::fs::write(&archive,b"test notification").unwrap();
+    for (requested,expected) in [(None,true),(Some(false),false),(None,false),(Some(false),false),(Some(true),true),(Some(true),true)]{
+        assert_eq!(banner_state(&flag,requested).unwrap(),expected);
+        assert_eq!(std::fs::read(&archive).unwrap(),b"test notification");
+    }
+    std::fs::remove_file(archive).unwrap();
+    std::fs::remove_dir(folder).unwrap();
+}

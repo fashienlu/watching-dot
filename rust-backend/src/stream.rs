@@ -61,13 +61,14 @@ pub async fn file(State(a):State<Shared>,h:HeaderMap,Path(name):Path<String>,Raw
 pub async fn status(State(a):State<Shared>,h:HeaderMap)->Response{
  if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
  if cross(&h){return StatusCode::FORBIDDEN.into_response()}
- let Some(d)=directory(&a.root)else{return Json(json!({"enabled":false,"active":false,"reason":"推流服务暂未部署。"})).into_response()};
+ let archive=tokio::task::spawn_blocking(super::archive::desktop).await.unwrap_or(Value::Null);
+ let Some(d)=directory(&a.root)else{return Json(json!({"archive":archive,"enabled":false,"active":false,"reason":"推流服务暂未部署。"})).into_response()};
  let enabled=d.join("enabled.flag").is_file();
  let stamp=small(&d.join("status.json"),10000).and_then(|s|serde_json::from_str::<Value>(&s).ok()).unwrap_or(Value::Null);
  let n=now();let fresh=stamp["at"].as_u64().is_some_and(|ts|ts<=n+2000&&ts>n.saturating_sub(25000));
  let active=fresh&&stamp["active"]==true;
  let reason=if active{"按需转发，仅登录可看。"}else if enabled{"正在等待录屏推流启动。"}else{"录屏推流已关闭。"};
- Json(json!({"enabled":enabled,"active":active,"reason":reason})).into_response()
+ Json(json!({"enabled":enabled,"active":active,"reason":reason,"archive":archive})).into_response()
 }
 #[derive(Deserialize)]pub struct Change{mode:String,form_token:String}
 pub async fn control(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Change>)->Response{
@@ -84,7 +85,8 @@ pub async fn control(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Change>)->R
 }
 pub async fn camera(State(a):State<Shared>,h:HeaderMap)->Response{
  if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
- if cross(&h)||!a.scope.host(&h){return StatusCode::FORBIDDEN.into_response()}
+ let local=super::network::Scope{port:if a.scope.private{18447}else{19447},private:false};
+ if cross(&h)||!(a.scope.host(&h)||cfg!(feature="bundled-web")&&local.host(&h)){return StatusCode::FORBIDDEN.into_response()}
  if super::zte_native::enabled(&a.root){return StatusCode::CONFLICT.into_response()}
  let Some(host)=h.get(header::HOST).and_then(|v|v.to_str().ok()).and_then(|v|v.rsplit_once(':')).map(|(x,_)|x)else{return StatusCode::BAD_REQUEST.into_response()};
  let Some(k)=a.root.parent().and_then(|p|small(&p.join("obs-dual-capture/camera-live/view-key.txt"),128))else{return StatusCode::CONFLICT.into_response()};
@@ -104,3 +106,4 @@ pub async fn camera(State(a):State<Shared>,h:HeaderMap)->Response{
   assert!(media_target("video1_stream.m3u8",Some("session=01234567-1111-2222-abcd-111111111111&extra=x")).is_none())
  }
 }
+

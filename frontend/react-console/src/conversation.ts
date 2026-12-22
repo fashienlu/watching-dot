@@ -6,7 +6,7 @@ const key=(s:unknown):s is string=>typeof s==='string'&&/^[A-Za-z0-9_.-]{1,80}$/
 const device=(s:unknown):s is string=>key(s)&&s!=='big'
 const integer=(s:unknown):s is number=>typeof s==='number'&&Number.isSafeInteger(s)&&s>=0
 export type Peer={id:string;label:string;paired:boolean}
-export type Entry={seq:number;peer:string;out:boolean;at:number;kind:'text'|'notification'|'attachment';app:string;body:string;title?:string;publishedAt?:number;notificationType?:string;attachment?:Attachment}
+export type Entry={id?:string;seq:number;peer:string;out:boolean;at:number;kind:'text'|'notification'|'attachment';app:string;body:string;title?:string;publishedAt?:number;notificationType?:string;attachment?:Attachment}
 export const sendable=(s:string)=>!!s.trim()&&new TextEncoder().encode(s.trim()).length<=16384&&!s.includes('\u0000')
 async function req(path:string,signal:AbortSignal,request:typeof fetch,change?:{csrf:string;payload:unknown}):Promise<unknown>{
  if(change&&!validToken(change.csrf))throw Error('当前页面没有操作授权')
@@ -25,7 +25,7 @@ export async function readConversations(after:number,signal:AbortSignal,request:
   if(!record(x)||!integer(x.seq)||x.seq<=previous||!integer(x.at)||x.at>8.64e12||!((x.source==='big'&&device(x.target))||(x.target==='big'&&device(x.source)))||typeof x.body!=='string'||!(x.kind==='text'||x.kind==='notification'||x.kind==='attachment'))throw Error('invalid entry')
   previous=x.seq
   const out=x.source==='big'
-  return {seq:x.seq,peer:(out?x.target:x.source) as string,out,at:x.at,kind:x.kind,app:typeof x.app==='string'?x.app:'',title:x.kind==='notification'&&typeof x.title==='string'?x.title.slice(0,1024):undefined,publishedAt:x.kind==='notification'&&integer(x.publishedAt)&&x.publishedAt>0&&x.publishedAt<=8.64e12?x.publishedAt:undefined,body:x.kind==='attachment'?(record(x.attachment)&&typeof x.attachment.name==='string'?x.attachment.name:'附件'):x.body,notificationType:x.kind==='notification'&&typeof x.notificationType==='string'?x.notificationType.slice(0,128):undefined,attachment:x.kind==='attachment'?attachment(x.attachment):undefined}
+  return {id:typeof x.id==='string'?x.id:undefined,seq:x.seq,peer:(out?x.target:x.source) as string,out,at:x.at,kind:x.kind,app:typeof x.app==='string'?x.app:'',title:x.kind==='notification'&&typeof x.title==='string'?x.title.slice(0,1024):undefined,publishedAt:x.kind==='notification'&&integer(x.publishedAt)&&x.publishedAt>0&&x.publishedAt<=8.64e12?x.publishedAt:undefined,body:x.kind==='attachment'?(record(x.attachment)&&typeof x.attachment.name==='string'?x.attachment.name:'附件'):x.body,notificationType:x.kind==='notification'&&typeof x.notificationType==='string'?x.notificationType.slice(0,128):undefined,attachment:x.kind==='attachment'?attachment(x.attachment):undefined}
  })
  if(previous!==e.nextAfter)throw Error('invalid cursor')
  return {peers,entries,hidden,next:previous,full:e.events.length===50}

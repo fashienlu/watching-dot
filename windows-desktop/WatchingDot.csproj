@@ -17,8 +17,10 @@
     <AssemblyName>WatchingDot</AssemblyName>
   </PropertyGroup>
   <ItemGroup><FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms"/>
+    <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.2.251219" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
+    <EmbeddedResource Include="../frontend/react-console/src/wd-notices.json" LogicalName="wd-notices.json" />
     <Content Include="../brand/watching-dot.ico" Link="watching-dot.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../brand/watching-dot.svg" Link="watching-dot.svg" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

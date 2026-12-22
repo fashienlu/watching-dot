@@ -236,3 +236,22 @@ body { font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-ser
 .wd-resource-section [data-slot=native-select] {padding-inline:12px 38px;min-width:110px}
 .wd-resource-section label {font-size:14px;color:var(--muted-foreground)}
 .wd-resource-section [data-slot=native-select-wrapper] {margin-top:5px;color:var(--foreground)}
+.wd-bubble {padding:14px 17px;border-radius:19px;background:var(--wd-card);overflow-wrap:anywhere}
+.wd-bubble[data-side=sent]{justify-self:end;border-bottom-right-radius:5px;background:#1065cd;color:white}
+.wd-bubble[data-side=received]{justify-self:start;border-bottom-left-radius:5px}
+.wd-bubble:not([data-side=notice]){max-width:88%}
+.wd-bubble:focus-visible{outline:3px solid #599fff;outline-offset:-3px}
+
+.wd-thread {container-type:inline-size;margin-inline:auto;box-shadow:0 8px 28px #1236610a}
+.wd-thread :is(input,select,textarea,button) {min-width:0;max-width:100%;border-radius:13px}
+.wd-thread fieldset {min-width:0}
+.wd-thread ol[aria-label="对话记录"] {background:var(--wd-wash);padding:14px;border-radius:22px;scroll-padding-block:14px}
+.wd-thread .wd-compose {margin-top:16px;align-items:end}
+.wd-thread .wd-compose>button {background:#1065cd;color:white;border:none}
+.wd-thread .wd-files {grid-column:1/-1;align-items:end}
+@container (min-width: 400px) {
+ .wd-thread .wd-compose,.wd-thread .wd-files {grid-template-columns:minmax(0,1fr) auto}
+}
+@container (max-width: 450px) {
+ .wd-thread fieldset,.wd-thread .sm\:grid-cols-3 {grid-template-columns:minmax(0,1fr)}
+}

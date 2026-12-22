@@ -1,0 +1,14 @@
+[
+ {"kind":"short","label":"普通文本","title":"来自 Big","body":"报告已就绪","ongoing":false},
+ {"kind":"long","label":"展开长文本","title":"工作摘要","body":"今日报告已整理完成，打开 WD 查看详细信息。","ongoing":false},
+ {"kind":"picture","label":"图片","title":"图片预览","body":"已校验的会话图片","ongoing":false},
+ {"kind":"chat","label":"Big 会话消息","title":"Big","body":"请查收最新消息","ongoing":false},
+ {"kind":"status","label":"常驻状态","title":"同步任务","body":"正在整理文件","ongoing":true},
+ {"kind":"progress","label":"任务进度","title":"传输附件","body":"正在传输","ongoing":true},
+ {"kind":"busy","label":"不定进度","title":"准备附件","body":"正在计算大小","ongoing":true},
+ {"kind":"live","label":"实时活动 · 主屏","title":"正在使用主屏","body":"授权会话","ongoing":true},
+ {"kind":"qa","label":"实时活动 · 测试","title":"WD 通知测试","body":"未操作主屏","ongoing":true},
+ {"kind":"result","label":"完成结果","title":"操作完成","body":"文件已保存","ongoing":false},
+ {"kind":"alert","label":"提醒","title":"需要关注","body":"请核对连接状态","ongoing":false},
+ {"kind":"open","label":"操作 · 打开 WD","title":"查看消息","body":"打开 WD 查看会话","ongoing":false}
+]

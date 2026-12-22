@@ -31,7 +31,7 @@ class WdNotificationListener:NotificationListenerService(){
                 val extras=sbn.notification?.extras
                 val title=extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.take(1024).orEmpty()
                 val text=(extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?:extras?.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.take(16384).orEmpty()
-                WdClient.notify(applicationContext,sbn.packageName,title,text)
+                WdClient.notify(applicationContext,sbn.packageName,title,text,sbn.postTime/1000,sbn.notification.category.orEmpty())
               }
             } catch(_:WdPower.Disabled) { return@execute } catch(_:Exception) { fail() } catch(_:LinkageError) { fail() }
           }

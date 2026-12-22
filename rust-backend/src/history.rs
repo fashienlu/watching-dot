@@ -1,6 +1,6 @@
 use super::{App,Shared,Catalog,authenticated,now,read_json,valid_id,validate};
 use axum::{Json,extract::{Query,State},http::{HeaderMap,StatusCode},response::{IntoResponse,Response}};
-use rusqlite::{Connection, OpenFlags,params};
+use rusqlite::{Connection, OpenFlags,OptionalExtension,params};
 use serde::Deserialize;
 use serde_json::{Value,json};
 use std::{path::Path,time::Duration};
@@ -53,13 +53,14 @@ fn rows(a:&App,s:History)->Result<Value,StatusCode>{
 pub struct Series {metric:Option<String>,minutes:Option<String>,after:Option<String>}
 fn series(a:&App,s:Series)->Result<Value,StatusCode>{
     let key=s.metric.as_deref().unwrap_or("cpu");
-    if !matches!(key,"cpu"|"memMiB"|"gpu"){return Err(StatusCode::BAD_REQUEST)}
+    if !RESOURCE_FIELDS.contains(&key){return Err(StatusCode::BAD_REQUEST)}
     let minutes=match s.minutes.as_deref(){None|Some("15")=>15,Some("60")=>60,_=>return Err(StatusCode::BAD_REQUEST)};
     if s.after.as_ref().is_some_and(|x|x.len()!=13){return Err(StatusCode::BAD_REQUEST)}
     let last=date(s.after.as_deref()).map_err(|_|StatusCode::BAD_REQUEST)?.unwrap_or(0);
     let start=now().saturating_sub(minutes*60000);
     let catalog=read_json::<Catalog>(&a.root.join("data/config.json")).ok().filter(validate).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let mut labels=serde_json::Map::new();
+    labels.insert("system:main".into(),json!("Big · 系统"));
     for svc in catalog.services{
         let obs=matches!(svc.id.as_str(),"obs-camera"|"obs-desktop");
         labels.insert(format!("{}:main",svc.id),json!(if obs{format!("{} · OBS",svc.name)}else{svc.name.clone()}));
@@ -67,6 +68,9 @@ fn series(a:&App,s:Series)->Result<Value,StatusCode>{
             labels.insert(format!("{}:mux{i}",svc.id),json!(if i==1{format!("{} · 写盘",svc.name)}else{format!("{} · 写盘 {i}",svc.name)}));
         }}
     }
+    labels.remove("webdav-c:main");labels.remove("webdav-d:main");
+    labels.insert("webdav:main".into(),json!("WebDAV"));
+    labels.insert("wd-shared:main".into(),json!("Watching Dot（共用后台）"));
     let path=a.root.join("data/argus-resource-history.sqlite");
     let mut points=Vec::new();
     if path.is_file(){
@@ -78,7 +82,7 @@ fn series(a:&App,s:Series)->Result<Value,StatusCode>{
             let Ok(v)=serde_json::from_str::<Value>(&raw)else{continue};
             let mut t=serde_json::Map::new();
             for id in labels.keys(){
-                if let Some(n)=v[id][key].as_f64().filter(|n|n.is_finite()&&*n>=0.){t.insert(id.clone(),json!(n));}
+                let n=if id=="webdav:main"{number(&v,"webdav-c:main",key).zip(number(&v,"webdav-d:main",key)).map(|(a,b)|if matches!(key,"gpu"|"vramMiB"){a.max(b)}else{a+b})}else{number(&v,id,key)}; if let Some(n)=n{t.insert(id.clone(),json!(n));}
             }
             points.push(json!({"t":at,"v":t}));
         }
@@ -94,74 +98,40 @@ async fn responder(a:Shared,h:HeaderMap,query:impl FnOnce(&App)->Result<Value,St
 pub async fn history(State(a):State<Shared>,h:HeaderMap,Query(q):Query<History>)->Response{responder(a,h,move|a|rows(a,q)).await}
 pub async fn history_resources(State(a):State<Shared>,h:HeaderMap,Query(q):Query<Series>)->Response{responder(a,h,move|a|series(a,q)).await}
 
-const CURRENT_FIELDS: [&str;8]=["cpu","memMiB","gpu","vramMiB","diskReadKiBps","diskWriteKiBps","netRxKiBps","netTxKiBps"];
-fn current_processes(series: &Value) -> serde_json::Map<String,Value> {
-    series.as_object().into_iter().flatten().filter_map(|(key,v)|{
-        let (id,slot)=key.split_once(':')?;
-        if id.len()>31||!valid_id(id)||!matches!(slot,"main"|"mux1"|"mux2"|"mux3"|"mux4"){return None}
-        let metrics=v.as_object()?;
-        let allowlisted=metrics.iter().filter(|(name,value)| {
-            CURRENT_FIELDS.contains(&name.as_str())&&value.as_f64().is_some_and(|n|n.is_finite()&&n>=0.)
-        }).map(|(k,v)|(k.clone(),v.clone())).collect::<serde_json::Map<String,Value>>();
-        (!allowlisted.is_empty()).then(||(key.clone(),Value::Object(allowlisted)))
-    }).collect()
+const RESOURCE_FIELDS:[&str;8]=["cpu","memMiB","gpu","vramMiB","diskReadKiBps","diskWriteKiBps","netRxKiBps","netTxKiBps"];
+const RESOURCE_PROCESSES:[&str;18]=["system:main","webdav-c:main","webdav-d:main","relay:main","obs-desktop:main","obs-desktop:mux1","obs-desktop:mux2","obs-desktop:mux3","obs-desktop:mux4","obs-camera:main","obs-camera:mux1","obs-camera:mux2","obs-camera:mux3","obs-camera:mux4","obs-notifier:main","codex-proxy:main","wd-shared:main","receiver:main"];
+fn number(v:&Value,id:&str,key:&str)->Option<f64>{v[id][key].as_f64().filter(|n|n.is_finite()&&*n>=0.0)}
+fn resource_snapshot(at:i64,raw:&str)->Value{
+ let raw:Value=serde_json::from_str(raw).unwrap_or_default();
+ let mut values=serde_json::Map::new();
+ for id in RESOURCE_PROCESSES{
+  let fields=RESOURCE_FIELDS.into_iter().filter_map(|key|number(&raw,id,key).map(|n|(key.into(),json!(n)))).collect::<serde_json::Map<_,_>>();
+  if !fields.is_empty(){values.insert(id.into(),Value::Object(fields));}
+ }
+ json!({"at":at,"processes":values})
 }
-fn current_at(root:&Path,now:u64)->Result<Value,StatusCode>{
-    let empty=||json!({"at":now,"processes":{}});
-    let path=root.join("data/argus-resource-history.sqlite");
-    match std::fs::metadata(&path){
-        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(empty()),
-        Ok(m) if m.is_file()=>{},
-        _=>return Err(StatusCode::SERVICE_UNAVAILABLE),
-    }
-    let conn=db(&path).map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
-    use rusqlite::OptionalExtension;
-    let row=conn.query_row(
-        "SELECT at,series FROM resource_samples WHERE at>=?1 AND at<=?2 ORDER BY at DESC LIMIT 1",
-        params![now.saturating_sub(30_000),now],
-        |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)),
-    ).optional().map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
-    let Some((at,raw))=row else{return Ok(empty())};
-    let v:Value=serde_json::from_str(&raw).map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
-    if !v.is_object(){return Err(StatusCode::SERVICE_UNAVAILABLE)}
-    Ok(json!({"at":at,"processes":current_processes(&v)}))
+fn current(a:&App)->Result<Value,StatusCode>{
+ if let Some((at,series))=super::native_metrics::latest(){return Ok(resource_snapshot(at,&series))}
+ let path=a.root.join("data/argus-resource-history.sqlite");
+ if !path.is_file(){return Ok(json!({"at":null,"processes":{}}))}
+ let conn=db(&path).map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+ let result=conn.query_row("SELECT at,series FROM resource_samples ORDER BY at DESC LIMIT 1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).optional().map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?;
+ Ok(result.filter(|(t,_)|*t>=0&&now().saturating_sub(*t as u64)<=30000&&(*t as u64)<=now()+5000).map(|(at,raw)|resource_snapshot(at,&raw)).unwrap_or_else(||json!({"at":null,"processes":{}})))
 }
 pub async fn current_resources(State(a):State<Shared>,h:HeaderMap)->Response{
-    responder(a,h,|a|current_at(&a.root,now())).await
+ let mut response=responder(a,h,current).await;
+ response.headers_mut().insert(axum::http::header::CACHE_CONTROL,axum::http::HeaderValue::from_static("no-store"));
+ response
 }
 #[cfg(test)]
-mod current_tests {
-    use super::*;
-    #[test]
-    fn selects_newest_fresh_row_without_inventing_data(){
-        let root=std::env::temp_dir().join(format!("wd-resource-{}",super::super::random_token()));
-        let data=root.join("data");
-        let clock=2_000_000_u64;
-        assert_eq!(current_at(&root,clock).unwrap(),json!({"at":clock,"processes":{}}));
-        std::fs::create_dir_all(&data).unwrap();
-        let path=data.join("argus-resource-history.sqlite");
-        {
-            let conn=Connection::open(&path).unwrap();
-            conn.execute_batch("CREATE TABLE resource_samples(at INTEGER PRIMARY KEY, series TEXT NOT NULL);").unwrap();
-            let sample=json!({"relay:main":{"cpu":0,"gpu":null}}).to_string();
-            for at in [clock-31_000,clock-8_000,clock-1_000,clock+1]{
-                conn.execute("INSERT INTO resource_samples VALUES(?1,?2)",params![at,&sample]).unwrap();
-            }
-        }
-        let fresh=current_at(&root,clock).unwrap();
-        let stale=current_at(&root,clock+40_000).unwrap();
-        std::fs::remove_file(&path).unwrap();
-        std::fs::remove_dir(&data).unwrap();
-        std::fs::remove_dir(&root).unwrap();
-        assert_eq!(fresh,json!({"at":clock-1_000,"processes":{"relay:main":{"cpu":0}}}));
-        assert_eq!(stale,json!({"at":clock+40_000,"processes":{}}));
-    }
-    #[test]
-    fn preserves_real_zero_and_never_infers_missing_metrics(){
-        let v=json!({"webdav-c:main":{"cpu":0,"gpu":null,"memMiB":"4","netRxKiBps":-1,"privatePath":"path"},
-            "obs-desktop:mux2":{"diskWriteKiBps":3.5},"../other:main":{"cpu":8},"obs-desktop:mux9":{"cpu":1},
-            "empty:main":{"cpu":null}});
-        assert_eq!(Value::Object(current_processes(&v)),
-            json!({"webdav-c:main":{"cpu":0},"obs-desktop:mux2":{"diskWriteKiBps":3.5}}));
-    }
+mod resource_tests{
+ use super::*;
+ #[test] fn snapshot_keeps_zero_and_rejects_unregistered_fields(){
+  let v=resource_snapshot(123,r#"{"codex-proxy:main":{"cpu":0,"memMiB":11.6,"netTxKiBps":0.1,"bad":"token"},"fake:main":{"cpu":42},"wd-shared:main":{"cpu":-1,"vramMiB":0}}"#);
+  assert_eq!(v["processes"]["codex-proxy:main"]["cpu"],0.0);
+  assert_eq!(v["processes"]["codex-proxy:main"]["netTxKiBps"],0.1);
+  assert!(v["processes"]["codex-proxy:main"].get("bad").is_none());
+  assert!(v["processes"].get("fake:main").is_none());
+  assert!(v["processes"]["wd-shared:main"].get("cpu").is_none());
+ }
 }

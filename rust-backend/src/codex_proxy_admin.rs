@@ -1,12 +1,13 @@
 //! Fixed local broker. Watching Dot login gates every call; admin credential stays server-side.
-use axum::{Json,extract::{Form,Path,State},http::{HeaderMap,StatusCode},response::{IntoResponse,Response}};
+use axum::{Json,extract::State,http::{HeaderMap,StatusCode},response::{IntoResponse,Response}};
 use serde::Deserialize;
 use serde_json::{Value,json};
 use std::{io::{Read,Write},net::{SocketAddr,TcpStream},os::windows::fs::MetadataExt,path::Path as FsPath,time::Duration};
 use super::{Shared,authenticated,same_origin,csrf};
 const LIMIT:usize=256*1024;
-const PORT:u16=18081;
-#[derive(Deserialize)]pub struct Mutation{form_token:String,label:Option<String>,config:Option<String>,id:Option<String>}
+pub(crate) const BUSINESS_PORT:u16=18451;
+const PORT:u16=18452;
+#[derive(Deserialize)]pub struct Mutation{form_token:String,label:Option<String>,config:Option<String>,id:Option<String>,enabled:Option<String>}
 fn token(root:&FsPath)->Option<String>{
     let data=root.join("data");let path=data.join("codex-proxy-admin.token");
     let m=std::fs::symlink_metadata(&path).ok()?;
@@ -53,7 +54,7 @@ async fn invoke(a:&Shared,method:&'static str,path:String,body:Value,one_time:bo
     match tokio::time::timeout(Duration::from_secs(4),t).await.ok().and_then(|o|o.ok()).flatten(){
       Some((code,mut value)) if (200..300).contains(&code)=>{
         if !one_time && let Some(obj)=value.as_object_mut(){obj.remove("token");}
-        (StatusCode::from_u16(code).unwrap_or(StatusCode::OK),Json(value)).into_response()
+        (StatusCode::from_u16(code).unwrap_or(StatusCode::OK),[(axum::http::header::CACHE_CONTROL,"no-store")],Json(value)).into_response()
       },
       Some((400|404|409|422|429,_))=>err(StatusCode::CONFLICT),
       _=>err(StatusCode::SERVICE_UNAVAILABLE)
@@ -64,10 +65,28 @@ pub async fn status(State(a):State<Shared>,h:HeaderMap)->Response{
     if h.get("sec-fetch-site").is_some_and(|v|v=="cross-site"){return StatusCode::FORBIDDEN.into_response()}
     invoke(&a,"GET","/admin/v1/status".into(),Value::Null,false).await
 }
-pub async fn mutate(State(a):State<Shared>,h:HeaderMap,Path(op):Path<String>,Form(f):Form<Mutation>)->Response{
+fn local_reveal_allowed(ingress_port:u16,peer:SocketAddr,h:&HeaderMap)->bool{
+    if ingress_port!=18446||peer.ip()!=std::net::Ipv4Addr::LOCALHOST{return false}
+    let Some(host)=h.get(axum::http::header::HOST).and_then(|v|v.to_str().ok())else{return false};
+    matches!(host,"127.0.0.1:18446"|"localhost:18446")
+        && h.get(axum::http::header::ORIGIN).is_some_and(|v|v.as_bytes()==format!("https://{host}").as_bytes())
+        && h.get("sec-fetch-site").is_some_and(|v|v=="same-origin")
+}
+pub async fn mutate(a:Shared,peer:SocketAddr,ingress_port:u16,h:HeaderMap,op:String,f:Mutation)->Response{
     if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
     if !same_origin(&h)||!csrf(&h,&f.form_token){return StatusCode::FORBIDDEN.into_response()}
     match op.as_str(){
+      "statistics"|"statistics-tips"=>{
+        let Some(raw)=f.config.filter(|x|x.len()<=8000)else{return err(StatusCode::BAD_REQUEST)};
+        let Ok(v)=serde_json::from_str::<Value>(&raw)else{return err(StatusCode::BAD_REQUEST)};
+        if !v.is_object(){return err(StatusCode::BAD_REQUEST)}
+        if op=="statistics-tips"{
+            let Some(enabled)=v["enabled"].as_bool()else{return err(StatusCode::BAD_REQUEST)};
+            invoke(&a,"PUT","/admin/v1/statistics/tips".into(),json!({"enabled":enabled}),false).await
+        }else{
+            invoke(&a,"POST","/admin/v1/statistics".into(),v,false).await
+        }
+      },
       "config"=>{
         let Some(raw)=f.config.filter(|x|x.len()<=8000)else{return err(StatusCode::BAD_REQUEST)};
         let Ok(v)=serde_json::from_str::<Value>(&raw)else{return err(StatusCode::BAD_REQUEST)};
@@ -78,8 +97,31 @@ pub async fn mutate(State(a):State<Shared>,h:HeaderMap,Path(op):Path<String>,For
         let Some(label)=f.label.map(|s|s.trim().to_owned()).filter(|s|!s.is_empty()&&s.chars().count()<=64&&!s.chars().any(char::is_control))else{return err(StatusCode::BAD_REQUEST)};
         invoke(&a,"POST","/admin/v1/keys".into(),json!({ "label":label }),true).await
       },
-      "revoke-key"=>{
-        let Some(id)=f.id.filter(|x|key_id(x))else{return err(StatusCode::BAD_REQUEST)};
+      "reveal-key"=>{
+        if !local_reveal_allowed(ingress_port,peer,&h){return StatusCode::FORBIDDEN.into_response()}
+        let Some(id)=f.id.filter(|x|x=="legacy-default"||key_id(x))else{return err(StatusCode::BAD_REQUEST)};
+        invoke(&a,"POST","/admin/v1/keys/reveal".into(),json!({ "id":id }),true).await
+      },
+      "update-key"|"revoke-key"=>{
+        let Some(id)=f.id.filter(|x|x=="legacy-default"||key_id(x))else{return err(StatusCode::BAD_REQUEST)};
+        let mut patch=serde_json::Map::new();
+        if op=="revoke-key" { patch.insert("enabled".into(),json!(false)); }
+        else {
+          if let Some(label)=f.label {
+            let label=label.trim();
+            if label.is_empty()||label.chars().count()>64||label.chars().any(char::is_control){return err(StatusCode::BAD_REQUEST)}
+            patch.insert("label".into(),json!(label));
+          }
+          if let Some(enabled)=f.enabled {
+            let enabled=match enabled.as_str(){"true"=>true,"false"=>false,_=>return err(StatusCode::BAD_REQUEST)};
+            patch.insert("enabled".into(),json!(enabled));
+          }
+        }
+        if patch.is_empty(){return err(StatusCode::BAD_REQUEST)}
+        invoke(&a,"PATCH",format!("/admin/v1/keys/{id}"),Value::Object(patch),false).await
+      },
+      "delete-key"=>{
+        let Some(id)=f.id.filter(|x|x=="legacy-default"||key_id(x))else{return err(StatusCode::BAD_REQUEST)};
         invoke(&a,"DELETE",format!("/admin/v1/keys/{id}"),Value::Null,false).await
       },
       _=>StatusCode::NOT_FOUND.into_response()
@@ -87,6 +129,21 @@ pub async fn mutate(State(a):State<Shared>,h:HeaderMap,Path(op):Path<String>,For
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn secret_reveal_rejects_remote_and_forwarded_origin(){
+   let peer:SocketAddr="127.0.0.1:40123".parse().unwrap();
+   let remote:SocketAddr="100.72.32.8:40123".parse().unwrap();
+   let mut h=HeaderMap::new();
+   h.insert("host","127.0.0.1:18446".parse().unwrap());
+   h.insert("origin","https://127.0.0.1:18446".parse().unwrap());
+   h.insert("sec-fetch-site","same-origin".parse().unwrap());
+   assert!(local_reveal_allowed(18446,peer,&h));
+   assert!(!local_reveal_allowed(18446,remote,&h));
+   assert!(!local_reveal_allowed(18447,peer,&h));
+   h.remove("origin");
+   assert!(!local_reveal_allowed(18446,peer,&h));
+   h.insert("origin","https://big.example.com:18449".parse().unwrap());
+   assert!(!local_reveal_allowed(18446,peer,&h));
+ }
  #[test]fn ids_are_strict(){
    assert!(key_id("01ae1436-e408-4645-941d-0c9fabae7d99"));
    assert!(!key_id("../anything"));assert!(!key_id("01AE1436-e408-4645-941d-0c9fabae7d99"));

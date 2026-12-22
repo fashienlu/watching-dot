@@ -6,6 +6,7 @@ import android.app.job.JobService
 import android.app.job.JobParameters
 import android.content.ComponentName
 import android.content.Context
+import kotlinx.coroutines.launch
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Build
@@ -103,18 +104,20 @@ internal object WdClient {
     internal class NotEnrolled:IllegalStateException()
     internal class ScopeDenied:IllegalStateException()
 
-    private fun call(c:Context,base:String,authorization:String?,request:JSONObject,raw:ByteArray?=null,download:Boolean=false,pin:String="",maxResponse:Int=if(download)WdAttachmentRead.MAX_V1_BYTES else 2_000_000):ByteArray {
+    private fun call(c:Context,base:String,authorization:String?,request:JSONObject,raw:ByteArray?=null,download:Boolean=false,pin:String="",maxResponse:Int=if(download)WdAttachmentRead.MAX_V1_BYTES else 2_000_000,serverClock:((Long)->Unit)?=null):ByteArray {
         Delivery.checkAllowed(prefs(c), System.currentTimeMillis())
         val path=request.getString("path")
         require(path.startsWith("/api/wd/v1/"))
         val conn=base(base).resolve(path).toURL().openConnection(java.net.Proxy.NO_PROXY) as HttpsURLConnection
         try {
             WdPower.enter(c,conn)
+            if(path.startsWith("/api/wd/v1/device/wake?"))WdMessagingService.enter(conn)
             // A pin substitutes only for CA-chain trust. Keep platform hostname verification.
             if(pin.isNotEmpty())conn.sslSocketFactory=WdTls.socketFactory(pin)
             conn.instanceFollowRedirects=false
+            if(serverClock!=null)conn.useCaches=false
             conn.connectTimeout=5000
-            conn.readTimeout=6000
+            conn.readTimeout=if(path.startsWith("/api/wd/v1/device/wake?"))30000 else 6000
             conn.requestMethod=request.getString("method")
             conn.setRequestProperty("Accept",if(download)"application/octet-stream" else "application/json")
             authorization?.let{conn.setRequestProperty("Authorization","Bearer $it")}
@@ -125,6 +128,7 @@ internal object WdClient {
                 conn.doOutput=true;conn.setFixedLengthStreamingMode(data.size);conn.outputStream.use{it.write(data)}
             }
             val status=conn.responseCode
+            if(status==200 && authorization!=null)serverClock?.invoke(conn.date)
             Delivery.rememberLimit(prefs(c), status, conn.getHeaderField("Retry-After"), System.currentTimeMillis())
             WdPower.requireOn(c)
             if(status !in 200..299)throw TransportError(status, prefs(c).getLong(Delivery.RETRY_KEY, 0L))
@@ -132,7 +136,7 @@ internal object WdClient {
             if(status==204)return ByteArray(0)
             if(download)check(conn.contentType?.substringBefore(';')=="application/octet-stream"){"服务器未返回附件"}
             return readBounded(conn.inputStream,maxResponse).also { WdPower.requireOn(c) }
-        } finally{WdPower.leave(conn);conn.disconnect()}
+        } finally{WdMessagingService.leave(conn);WdPower.leave(conn);conn.disconnect()}
     }
     private fun json(bytes:ByteArray)=JSONObject(bytes.toString(Charsets.UTF_8))
     private fun permits(conf:JSONObject,scope:String):Boolean {
@@ -145,8 +149,8 @@ internal object WdClient {
         if(!permits(conf,scope))throw ScopeDenied()
         return conf
     }
-    private fun request(c:Context,conf:JSONObject,req:JSONObject,raw:ByteArray?=null,download:Boolean=false)=
-        call(c,conf.getString("endpoint"),conf.getString("token"),req,raw,download,conf.optString("pin"))
+    private fun request(c:Context,conf:JSONObject,req:JSONObject,raw:ByteArray?=null,download:Boolean=false,serverClock:((Long)->Unit)?=null)=
+        call(c,conf.getString("endpoint"),conf.getString("token"),req,raw,download,conf.optString("pin"),serverClock=serverClock)
     private fun installationPrefs(c:Context)=c.getSharedPreferences("wd-installation",Context.MODE_PRIVATE)
     private fun installationId(c:Context):String {
         val prefs=installationPrefs(c)
@@ -191,15 +195,18 @@ internal object WdClient {
         schedule(c)
         settings(c)
     }
-    fun notify(c:Context,app:String,title:String,body:String) { synchronized(lock) {
+    fun notify(c:Context,app:String,title:String,body:String,posted:Long,category:String) { synchronized(lock) {
         if(!WdNotificationAccess.mayDeliver(c) || !WdNotificationOwner.mayInspect(c.packageName,app,WdPower.enabled(c),WdNotificationAccess.enabledListeners(c)))return
         WdPower.requireOn(c)
         val conf=cfg(c)?:return
         if(!permits(conf,"notification:write"))return
         val id=UUID.randomUUID().toString()
-        val req=WdBridge.core(WdBridge.command("notification").put("id",id).put("app",app).put("body",sequenceOf(title,body).filter{it.isNotBlank()}.joinToString("\n").take(16384)))
+        val req=WdBridge.core(WdBridge.command("notification").put("id",id).put("app",app).put("body",NoticePayload.bounded(body.ifBlank{title})))
+        if(posted>0)req.getJSONObject("body").put("title",title.take(1024)).put("publishedAt",posted)
+            .put("notificationType",category.filterNot{it.isISOControl()}.take(128))
         if(!Queue(c).use{it.append(id,req)}){prefs(c).edit().putBoolean("overflow",true).apply()}
         schedule(c)
+        WdMessagingService.signal()
     }}
     fun verifyReceipt(c:Context,raw:String,id:String,bytes:ByteArray?,expected:String)=synchronized(lock){
         val r=JSONObject(raw)
@@ -221,12 +228,13 @@ internal object WdClient {
         val p=prefs(c)
         val rows=sentHistory(p)
         val seq=receipt.getLong("seq")
-        val keep=(0 until rows.length()).map{rows.getJSONObject(it)}.filter{it.optLong("seq")!=seq}.takeLast(99)
+        val keep=(0 until rows.length()).map{rows.getJSONObject(it)}.filter{it.optLong("seq")!=seq}
         val clean=JSONArray(keep)
         val kind=receipt.getString("kind")
         val row=JSONObject().put("seq",seq).put("source",receipt.getString("source")).put("kind",kind)
         if(kind=="attachment")row.put("attachment",JSONObject().put("name",label.take(512)))
-        else row.put("body",label.take(512))
+        else row.put("body",label)
+        if(receipt.has("at"))row.put("at",receipt.getLong("at"))
         clean.put(row)
         p.edit().putString("sent-history",Vault.seal(clean.toString(),"sent-history:v1")).commit()
     }catch(_:Exception){false}
@@ -236,14 +244,25 @@ internal object WdClient {
         val inbox=JSONArray(history(c))
         val outbox=runCatching{sentHistory(p)}.getOrElse{JSONArray()}
         val bySeq=sortedMapOf<Long,JSONObject>()
-        for(group in listOf(outbox,inbox)){
+        val archive = p.all.keys.filter { it.startsWith("inbox-page:") }.asSequence().map { name ->
+            JSONArray(Vault.open(checkNotNull(p.getString(name,null)),name))
+        }
+        for(group in archive + sequenceOf(outbox,inbox)){
             for(i in 0 until group.length()){
                 val row=group.optJSONObject(i)?:continue
                 val seq=row.optLong("seq",0L)
                 if(seq>0)bySeq[seq]=row
             }
         }
-        JSONArray(bySeq.values.toList().takeLast(100))
+        JSONArray(bySeq.values.toList())
+    }
+    fun awaitChange(c:Context) {
+        val (conf,after)=synchronized(lock){
+            if(Queue(c).use{it.page().isNotEmpty()} && cfg(c)?.let{permits(it,"notification:write")}==true)return
+            val enc=prefs(c).getString("history",null)
+            scoped(c,"events:read") to (enc?.let{JSONObject(Vault.open(it,"history")).getLong("cursor")}?:0L)
+        }
+        request(c,conf,JSONObject().put("method","GET").put("path","/api/wd/v1/device/wake?after=$after"))
     }
     fun pullOnly(c:Context)=synchronized(lock){refresh(c,scoped(c,"events:read"),false)}
     fun schedule(c:Context) {
@@ -262,7 +281,13 @@ internal object WdClient {
         if(permits(conf,"notification:write"))Queue(c).use{q->
             for ((id,sealed) in q.page().take(cap)) {
                 val req=JSONObject(Vault.open(sealed,"outbox:$id"))
-                val receipt=json(request(c,conf,req))
+                val receipt=try { json(request(c,conf,req)) } catch(e:TransportError){
+                    // Pre-metadata servers deny unknown JSON fields. Never retry ambiguous I/O
+                    // errors with another body. Preserve ID and retain the encrypted queue until ACK.
+                    if(e.code!=400)throw e
+                    val fallback=NoticePayload.legacy(req)?:throw e
+                    json(request(c,conf,fallback))
+                }
                 check(receipt.optString("id")==id&&receipt.optString("source")==conf.getString("device")
                     &&receipt.optString("target")=="big"&&receipt.optString("kind")=="notification"&&receipt.optLong("seq")>0){"未收到可验证回执"}
                 q.ack(id)
@@ -277,14 +302,55 @@ internal object WdClient {
         val saved=p.getString("history",null)?.let{JSONObject(Vault.open(it,"history"))}?:JSONObject()
         val after=saved.optLong("cursor")
         val req=WdBridge.core(WdBridge.command("events").put("after",after))
-        val raw=json(request(c,conf,req))
+        val started=android.os.SystemClock.elapsedRealtime()
+        var clock:NoticePageTime?=null
+        val raw=json(request(c,conf,req,serverClock={date ->
+            clock=NoticePageTime.from(date,started,android.os.SystemClock.elapsedRealtime())
+        }))
+        val received=android.os.SystemClock.elapsedRealtime()
         val verified=WdBridge.core(WdBridge.command("page_receipt").put("after",after).put("device",conf.getString("device")).put("response",raw))
         val list=saved.optJSONArray("events")?:JSONArray()
         val incoming=verified.getJSONArray("events")
+        val device=conf.getString("device")
+        for(i in 0 until incoming.length()){
+            val event=incoming.getJSONObject(i)
+            if(!event.optString("id").startsWith("wdnotice.") || event.optString("source")!="big")continue
+            val pageTime=checkNotNull(clock)
+            val cmd=runCatching { NoticeCommand.parse(event,device,pageTime.now(),WdNotices.templates(c),allowExpired=true) }.getOrNull()?:continue
+            if(!permits(conf,"message:write"))continue
+            val seq=event.getLong("seq")
+            val id="wdack."+cmd.token
+            try {
+                AckJournal(p).deliver(device,seq,id,{body->JSONObject(text(c,body,id))}) {
+                val publishing=android.os.SystemClock.elapsedRealtime()
+                val now=pageTime.now()
+                val status=when {
+                    cmd.issued<now-25 || event.getLong("at")<now-25 -> "expired"
+                    seq<=p.getLong("wd-seen-"+device,0L) -> "rejected"
+                    else -> runCatching { WdNotices.apply(c,cmd,device,pageTime::now) }.getOrDefault("rejected")
+                }
+                val confirmed=android.os.SystemClock.elapsedRealtime()
+                val ack="WDA1 "+JSONObject().put("token",cmd.token).put("op",cmd.op).put("status",status)
+                    .put("fetchMs",received-started).put("queueMs",publishing-received)
+                    .put("applyMs",confirmed-publishing).put("eventSeq",seq)
+                    .put("at",pageTime.now()).put("allowed",WdNotices.allowed(c)).toString()
+                ack
+                }
+            }catch(e:Exception){
+                if(cmd.spec.kind=="live")WdNotices.stopPull(device,cmd.sid)
+                throw e
+            }
+        }
         val combined=JSONArray()
         val count=list.length()+incoming.length()
-        for (i in (count-200).coerceAtLeast(0) until count)combined.put(if(i<list.length()) list.get(i) else incoming.get(i-list.length()))
-        check(p.edit().putString("history",Vault.seal(JSONObject().put("cursor",verified.getLong("nextAfter")).put("events",combined).toString(),"history")).putLong("lastSyncAt",System.currentTimeMillis()).commit())
+        val edit=p.edit()
+        // Archive full pages with the cursor in the same encrypted preference transaction.
+        if (count > 200) {
+            val name="inbox-page:"+list.getJSONObject(0).getLong("seq")
+            edit.putString(name,Vault.seal(list.toString(),name))
+        } else for(i in 0 until list.length()) combined.put(list.getJSONObject(i))
+        for(i in 0 until incoming.length()) combined.put(incoming.getJSONObject(i))
+        check(edit.putString("history",Vault.seal(JSONObject().put("cursor",verified.getLong("nextAfter")).put("events",combined).toString(),"history")).putLong("lastSyncAt",System.currentTimeMillis()).commit())
         if(alert && saved.has("cursor"))postIncoming(c,incoming)
     }
 
@@ -293,19 +359,44 @@ internal object WdClient {
         if(Build.VERSION.SDK_INT>=33 && c.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return
         val manager=c.getSystemService(android.app.NotificationManager::class.java)
         if(!manager.areNotificationsEnabled())return
-        val channelId="wd.big.inbox"
-        if(Build.VERSION.SDK_INT>=26)manager.createNotificationChannel(android.app.NotificationChannel(channelId,"Big 消息",android.app.NotificationManager.IMPORTANCE_DEFAULT))
-        val open=android.app.PendingIntent.getActivity(c,0,android.content.Intent(c,MainActivity::class.java),android.app.PendingIntent.FLAG_IMMUTABLE)
         for(i in 0 until rows.length()){
             WdPower.requireOn(c)
             val e=rows.getJSONObject(i)
-            if(e.optString("source")!="big")continue
+            if(e.optString("source")!="big" || e.optString("id").startsWith("wdnotice."))continue
             val line=if(e.optString("kind")=="attachment")"收到附件" else e.optString("body").take(160)
-            val b=if(Build.VERSION.SDK_INT>=26)android.app.Notification.Builder(c,channelId)else android.app.Notification.Builder(c)
-            val notification=b.setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("Watching Dot · Big").setContentText(line)
-                .setVisibility(android.app.Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).setAutoCancel(true).setContentIntent(open).build()
-            manager.notify("wd.big.inbox."+e.getLong("seq"),1,notification)
+            WdNotices.inbox(c,e.getLong("seq"),line)
         }
+    }
+
+    fun arm(c:Context,task:String):String {
+        val conf=scoped(c,"events:read")
+        require(permits(conf,"message:write"))
+        val app=c.applicationContext
+        val device=conf.getString("device")
+        val ticket=WdPower.ticket(app)
+        WdPower.requireCurrent(app,ticket)
+        val sid=WdNotices.authorize(device,task)
+        // Only a local, explicit, single-session approval starts this short pull loop.
+        // Never wake the screen, hold a wake lock or change a JobScheduler constraint.
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            while(!WdMessagingService.running && WdNotices.needsPull(device,sid)){
+                try {
+                    WdPower.during(app,ticket){
+                        synchronized(lock){
+                            if(!WdNotices.needsPull(device,sid))return@synchronized
+                            val paired=scoped(app,"events:read")
+                            check(paired.getString("device")==device && permits(paired,"message:write"))
+                            refresh(app,paired)
+                        }
+                    }
+                }catch(_:Exception){
+                    WdNotices.stopPull(device,sid)
+                    break
+                }
+                kotlinx.coroutines.delay(750)
+            }
+        }
+        return sid
     }
 
     fun history(c:Context):String=prefs(c).getString("history",null)?.let{JSONObject(Vault.open(it,"history")).getJSONArray("events").toString()}?:"[]"

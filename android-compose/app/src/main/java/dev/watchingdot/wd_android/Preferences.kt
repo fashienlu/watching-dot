@@ -1,5 +1,6 @@
 package dev.watchingdot.wd_android
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +37,44 @@ internal fun Preferences(state: Snapshot, busy: Boolean, actions: Actions, scrol
             if (state.paired == false) Button(enabled = state.powered && !busy, onClick = actions.pair) { Text("配对 Big") }
             Text("每个文件最大 8 MiB。点击输入框左侧的加号，手动选择本机文件。", color = c.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium)
+        }
+        Group("WD 业务通知") {
+            val context=androidx.compose.ui.platform.LocalContext.current
+            val scope=rememberCoroutineScope()
+            var qa by remember { mutableStateOf("") }
+            var testing by remember { mutableStateOf(false) }
+            TextButton(enabled=state.post && state.powered && !testing,onClick={
+                testing=true
+                scope.launch {
+                    try { WdNotices.localTest(context.applicationContext){qa=it} }
+                    finally { testing=false }
+                }
+            }) { Text("测试实时通知 · 8 秒，不操作主屏") }
+            if(qa.isNotEmpty())Text(qa)
+            var info by remember { mutableStateOf("") }
+            val connection by WdMessagingService.state
+            Text("跨设备消息 · $connection")
+            TextButton(enabled=state.powered && state.post,onClick={
+                runCatching {
+                    if(WdMessagingService.running) WdMessagingService.stop(context) else WdMessagingService.start(context)
+                }.onFailure{info="请检查通知权限、监听授权和配对"}
+            }){Text(if(WdMessagingService.running)"停止实时同步" else "开启实时同步")}
+            if(android.os.Build.VERSION.SDK_INT>=26) {
+                WdNotices.channels.forEach { (id,name) ->
+                    TextButton(onClick={if(!WdNotices.settings(context,id))actions.permission(false)}) { Text("设置 · "+name) }
+                }
+            }
+            if(android.os.Build.VERSION.SDK_INT>=36) TextButton(onClick={
+                if(!WdNotices.settings(context,"promotion"))actions.permission(false)
+            }) { Text("实时活动提升设置") }
+            Text("仅授权已配对的 Big 在 60 秒内开启一次主屏使用提示。此操作不授权控制屏幕。")
+            var task by remember { mutableStateOf("") }
+            OutlinedTextField(task,{task=it.take(320);info=""},label={Text("本次任务，与 Big 发送的内容一致")})
+            LaunchedEffect(info){if(info.length==32){kotlinx.coroutines.delay(60000);info="会话码已过期"}}
+            TextButton(enabled=task.isNotBlank() && state.post && state.allows("message:write") && state.allows("events:read"),onClick={
+                info=runCatching { WdClient.arm(context,task.trim()) }.getOrDefault("授权不可用")
+            }) { Text("生成一次性通知会话码") }
+            if(info.isNotEmpty())androidx.compose.foundation.text.selection.SelectionContainer { Text(info) }
         }
         Group("系统通知") {
             Text(when (state.listener) {

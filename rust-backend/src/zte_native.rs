@@ -5,7 +5,6 @@ use serde::Deserialize;
 use serde_json::{Value,json};
 use std::{fs,io::{Read,Write},net::{SocketAddr,TcpStream},os::windows::fs::MetadataExt,path::Path as FsPath,time::Duration};
 use tokio::sync::Semaphore;
-const ARCHIVE:&str=r"D:\OBS_Replay\Managed\ZTE";
 const OPS:u16=48961;
 const MEDIA:u16=48968;
 static SLOTS:Semaphore=Semaphore::const_new(10);
@@ -22,7 +21,7 @@ pub(crate) fn enabled(root:&FsPath)->bool{config(root).is_some()}
 fn cross(h:&HeaderMap)->bool{h.get("sec-fetch-site").is_some_and(|v|v=="cross-site")}
 fn request(port:u16,path:&str,token:Option<&str>,body:Option<&[u8]>,limit:usize)->Result<(u16,Vec<u8>),()>{
  let mut s=TcpStream::connect_timeout(&SocketAddr::from(([127,0,0,1],port)),Duration::from_millis(850)).map_err(|_|())?;
- s.set_read_timeout(Some(Duration::from_secs(if port==OPS{3}else{9}))).map_err(|_|())?;
+ s.set_read_timeout(Some(Duration::from_secs(if path=="/favicon.ico"{1}else if port==OPS{3}else{9}))).map_err(|_|())?;
  s.set_write_timeout(Some(Duration::from_secs(2))).map_err(|_|())?;
  write!(s,"{} {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n",if body.is_some(){"POST"}else{"GET"}).map_err(|_|())?;
  if let Some(t)=token{write!(s,"Authorization: Bearer {t}\r\n").map_err(|_|())?;}
@@ -61,7 +60,7 @@ fn public(v:Option<Value>,has_live:bool,at:u64)->Value{
  let ts=t["lastSeen"].as_u64();
  let online=v["online"]==true&&ts.is_some_and(|s|s<=at+1500&&at.saturating_sub(s)<20_000);
  let p=t["phase"].as_str().filter(|x|matches!(*x,"off"|"starting"|"recording"|"cooling"|"waiting-safe"|"error")).unwrap_or("off");
- let mut res=json!({"online":online,"enabled":online&&t["enabled"]==true,"thermal":{"state":if online{p}else{"offline"},"batteryC":t["temp"],"level":t["thermal"]},"capture":if online{match p{"off"=>"stopped","waiting-safe"=>"waiting_safe",x=>x}}else{"offline"},"live":online&&p=="recording"&&has_live,"lastSeen":ts,"directory":ARCHIVE,"pending":null,"receipt":null});
+ let mut res=json!({"online":online,"enabled":online&&t["enabled"]==true,"thermal":{"state":if online{p}else{"offline"},"batteryC":t["temp"],"level":t["thermal"]},"capture":if online{match p{"off"=>"stopped","waiting-safe"=>"waiting_safe",x=>x}}else{"offline"},"live":online&&p=="recording"&&has_live,"lastSeen":ts,"pending":null,"receipt":null});
  if let Some(action)=v["pending"]["action"].as_str().filter(|s|matches!(*s,"start"|"stop"|"restart")){
   res["pending"]=json!({"action":action,"expires":v["pending"]["expires"].as_u64()});res["receipt"]=json!({"state":"pending","action":action,"message":"正在等待中兴手机回执。"}); }
  if res["pending"].is_null() { if let Some(action)=v["receipt"]["action"].as_str().filter(|s|matches!(*s,"start"|"stop"|"restart")){
@@ -69,7 +68,26 @@ fn public(v:Option<Value>,has_live:bool,at:u64)->Value{
    let (state,msg)=match o{"accepted"=>("accepted","手机已收到命令，正等实际状态更新。"),"failed"=>("failed","手机未执行命令。"),_=>("expired","手机没有及时回执。")};
    res["receipt"]=json!({"state":state,"action":action,"message":msg,"at":v["receipt"]["at"].as_u64()});
   }}}
+ if online { if let Some(x)=archive_summary(&t["archive"],at){res["archive"]=json!({"at":x["measuredAtMs"],"phone":x});}}
  res
+}
+fn relay_probe(port:u16)->Option<bool>{
+ // Check the local native HLS HTTP listener, without reading a playlist or footage.
+ let path="/favicon.ico";
+ match request(port,path,None,None,2048){
+  Ok((404,_))=>Some(true),
+  Ok((_code,_))=>Some(false),
+  Err(())=>None,
+ }
+}
+pub async fn relay_health(root:&FsPath)->Option<(&'static str,&'static str,&'static str)>{
+ config(root)?;
+ let probe=tokio::time::timeout(Duration::from_secs(2),tokio::task::spawn_blocking(||relay_probe(MEDIA))).await;
+ Some(match probe.ok().and_then(Result::ok).flatten(){
+  Some(true)=>("healthy","中兴直播转发在线","已确认实际使用的中兴私网直播转发响应；不代表正在推流"),
+  Some(false)=>("degraded","直播转发响应异常","中兴直播转发端口响应与预期不符"),
+  None=>("offline","直播转发无法连接","未收到中兴私网直播转发响应"),
+ })
 }
 pub async fn summary(root:&FsPath)->Option<Value>{
  let c=config(root)?;
@@ -83,7 +101,7 @@ pub async fn summary(root:&FsPath)->Option<Value>{
   "stopped"=>("stopped","已停止","手机在线，未录像"),
   _=>("offline","未连接","未收到中兴手机的近期状态"),
  };
- Some(json!({"id":"obs-camera","name":"监控","parentId":null,"mode":"zte-native","status":status,"label":label,"detail":detail}))
+ Some(json!({"id":"obs-camera","name":"监控","parentId":null,"mode":"zte-native","controlPending":!v["pending"].is_null(),"status":status,"label":label,"detail":detail}))
 }
 pub async fn status(State(a):State<Shared>,h:HeaderMap)->Response{
  if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
@@ -94,7 +112,7 @@ pub async fn status(State(a):State<Shared>,h:HeaderMap)->Response{
   let path=format!("/zte-test/{}/index.m3u8?cookieCheck=1",c.media_path);
   tokio::task::spawn_blocking(move||request(MEDIA,&path,None,None,384*1024)).await.is_ok_and(|r|r.is_ok_and(|(code,data)|code==200&&data.starts_with(b"#EXTM3U")))
  }else{false};
- Json(public(s,live,now())).into_response()
+ let mut result=public(s,live,now()); if result["archive"].is_null(){result["archive"]=super::archive::cached();} Json(result).into_response()
 }
 #[derive(Deserialize)]pub struct Control{action:String,form_token:String}
 pub async fn control(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Control>)->Response{
@@ -120,15 +138,69 @@ pub async fn file(State(a):State<Shared>,h:HeaderMap,Path(file):Path<String>,Raw
  Ok(Ok((200,data)))=>([(header::CONTENT_TYPE,mime),(header::CACHE_CONTROL,"no-store")],data).into_response(),
  Ok(Ok((404,_)))=>StatusCode::NOT_FOUND.into_response(),_=>StatusCode::SERVICE_UNAVAILABLE.into_response()}
 }
+static ARCHIVE_PLAYBACK:Semaphore=Semaphore::const_new(2);
+pub async fn archive_play(State(a):State<Shared>,h:HeaderMap,method:axum::http::Method,Path(id):Path<String>)->Response{
+ if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
+ if cross(&h){return StatusCode::FORBIDDEN.into_response()}
+ if !enabled(&a.root){return StatusCode::NOT_FOUND.into_response()}
+ let Some((name,size))=super::archive::clip(&id)else{return StatusCode::NOT_FOUND.into_response()};
+ let headers=[(header::CONTENT_TYPE,"video/mp4"),(header::ACCEPT_RANGES,"bytes"),
+  (header::CACHE_CONTROL,"private, no-store"),(header::X_CONTENT_TYPE_OPTIONS,"nosniff")];
+ if method==axum::http::Method::HEAD{
+  return (StatusCode::OK,headers,[(header::CONTENT_LENGTH,size.to_string())]).into_response()
+ }
+ let mut ranges=h.get_all(header::RANGE).iter();
+ let range=ranges.next().and_then(|r|r.to_str().ok());
+ let Some(span)=super::archive::clip_plan(size,range).filter(|_|ranges.next().is_none())else{
+  return (StatusCode::RANGE_NOT_SATISFIABLE,[(header::CONTENT_RANGE,format!("bytes */{size}")),(header::CACHE_CONTROL,"no-store".to_string())]).into_response()
+ };
+ let Ok(hold)=ARCHIVE_PLAYBACK.try_acquire()else{return StatusCode::TOO_MANY_REQUESTS.into_response()};
+ let content_range=span.content_range(size);
+ match tokio::task::spawn_blocking(move||{let _hold=hold;super::archive::read_clip(&name,size,&span)}).await{
+  Ok(Some(bytes))=>(StatusCode::PARTIAL_CONTENT,headers,[(header::CONTENT_RANGE,content_range),(header::CONTENT_LENGTH,bytes.len().to_string())],bytes).into_response(),
+  _=> (StatusCode::SERVICE_UNAVAILABLE,[(header::CACHE_CONTROL,"no-store")]).into_response()
+ }
+}
+pub async fn archive_list(State(a):State<Shared>,h:HeaderMap)->Response{
+ if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
+ if cross(&h){return StatusCode::FORBIDDEN.into_response()}
+ if !enabled(&a.root){return StatusCode::NOT_FOUND.into_response()}
+ match super::archive::listing(){
+  Some(v)=>([(header::CACHE_CONTROL,"no-store")],Json(v)).into_response(),
+  None=>(StatusCode::SERVICE_UNAVAILABLE,[(header::CACHE_CONTROL,"no-store")]).into_response()
+ }
+}
 #[derive(Deserialize)]pub struct Open{form_token:String}
 pub async fn directory(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Open>)->Response{
  if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
  if !same_origin(&h)||!csrf(&h,&f.form_token){return StatusCode::FORBIDDEN.into_response()}
  if !enabled(&a.root){return StatusCode::NOT_FOUND.into_response()}
- super::desktop::open_archive(&a,ARCHIVE,"Big Console Browse ZTE").await
+ StatusCode::GONE.into_response()
 }
 #[cfg(test)]mod tests{
  use super::*;
  #[test]fn names_are_local(){assert!(name_ok("index.m3u8",None).is_some());assert!(name_ok("123_video1_seg2.mp4",Some("session=4354e413-797b-48d2-974f-4bf6b669f92b")).is_some());for file in ["../index.m3u8","route%2findex.m3u8","a.exe","//test.m3u8","x\r\na.mp4"]{assert!(name_ok(file,None).is_none());}assert!(name_ok("a.mp4",Some("session=123456789012&k=x")).is_none());}
  #[test]fn stale_is_offline(){let v=json!({"online":true,"telemetry":{"phase":"recording","lastSeen":50,"enabled":true}});assert_eq!(public(Some(v.clone()),true,500)["live"],true);assert_eq!(public(Some(v.clone()),false,500)["capture"],"recording");assert_eq!(public(Some(v),true,21_000)["online"],false);}
 }
+
+fn archive_summary(v:&Value,now:u64)->Option<Value>{
+ let count=v.get("count")?.as_u64()?;
+ let measured=v["measuredAtMs"].as_u64()?;
+ let bytes=v["bytes"].as_u64()?;
+ let free=v["freeBytes"].as_u64()?;
+ let oldest=v.get("oldestStartMs")?;
+ if count>100_000||bytes>1<<50||free>1<<50||measured>now+1500||now.saturating_sub(measured)>90_000{return None}
+ if count==0 {if !oldest.is_null()||bytes!=0{return None}}
+ else if bytes<count||!(1577836800000..=measured).contains(&oldest.as_u64()?){return None}
+ Some(json!({"count":count,"oldestStartMs":oldest,"bytes":bytes,"freeBytes":free,"measuredAtMs":measured}))
+}
+#[test]fn summary_validation(){
+ let n=1800000000000;
+ let mut v=json!({"count":1,"oldestStartMs":n-1,"bytes":1,"freeBytes":0,"measuredAtMs":n,"path":"private"});
+ assert!(archive_summary(&v,n).unwrap().get("path").is_none());
+ assert!(archive_summary(&v,n+90001).is_none());
+ assert!(archive_summary(&v,n-1501).is_none());
+ v["count"]=json!(0);assert!(archive_summary(&v,n).is_none());
+ v["bytes"]=json!(0);v["oldestStartMs"]=Value::Null;assert!(archive_summary(&v,n).is_some());
+}
+

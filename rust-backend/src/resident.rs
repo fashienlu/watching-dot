@@ -11,16 +11,7 @@ pub async fn check(id:&str)->Option<(&'static str,&'static str,&'static str)>{
     };
     let test=tokio::task::spawn_blocking(move||{
       if let Some(service)=name{return scm(service)}
-      let port=SocketAddr::from(([127,0,0,1],18080));
-      let Ok(mut conn)=TcpStream::connect_timeout(&port,Duration::from_millis(600))else{return Some(1)};
-      conn.set_read_timeout(Some(Duration::from_millis(800))).ok()?;
-      conn.set_write_timeout(Some(Duration::from_millis(500))).ok()?;
-      conn.write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:18080\r\nConnection: close\r\n\r\n").ok()?;
-      let mut line=Vec::new();
-      for b in conn.bytes().take(128){let b=b.ok()?;if b==b'\n'{break}line.push(b);}
-      let mut words=std::str::from_utf8(&line).ok()?.split_whitespace();
-      if !matches!(words.next()?, "HTTP/1.0"|"HTTP/1.1"){return None}
-      Some(if words.next()?=="200"{4}else{5})
+      codex_socket(crate::codex_proxy_admin::BUSINESS_PORT)
     });
     let state=tokio::time::timeout(Duration::from_secs(2),test).await.ok().and_then(|r|r.ok()).flatten();
     Some(match (name,state){
@@ -32,6 +23,28 @@ pub async fn check(id:&str)->Option<(&'static str,&'static str,&'static str)>{
       (Some(_),Some(2|3|5|6|7))=>("degraded","服务处于过渡或暂停状态","不判为完全正常。"),
       _=>("unknown","状态未确认","本机诊断暂不可用。")
     })
+}
+fn codex_socket(port:u16)->Option<u8>{
+      let port=SocketAddr::from(([127,0,0,1],port));
+      let Ok(mut conn)=TcpStream::connect_timeout(&port,Duration::from_millis(600))else{return Some(1)};
+      conn.set_read_timeout(Some(Duration::from_millis(800))).ok()?;
+      conn.set_write_timeout(Some(Duration::from_millis(500))).ok()?;
+      write!(conn,"GET /health HTTP/1.1\r\nHost: {port}\r\nConnection: close\r\n\r\n").ok()?;
+      let mut line=Vec::new();
+      for b in conn.bytes().take(128){let b=b.ok()?;if b==b'\n'{break}line.push(b);}
+      let mut words=std::str::from_utf8(&line).ok()?.split_whitespace();
+      if !matches!(words.next()?, "HTTP/1.0"|"HTTP/1.1"){return None}
+      Some(if words.next()?=="200"{4}else{5})
+}
+#[cfg(test)]
+pub(crate) async fn fixture_codex_check(port:u16)->Option<&'static str>{
+    let test=tokio::task::spawn_blocking(move||codex_socket(port));
+    match tokio::time::timeout(Duration::from_secs(2),test).await.ok()?.ok().flatten(){
+        Some(4)=>Some("healthy"),
+        Some(1)=>Some("offline"),
+        Some(5)=>Some("degraded"),
+        _=>None,
+    }
 }
 fn parse_state(lines:&str)->Option<u8>{
     lines.lines().find_map(|line|{

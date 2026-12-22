@@ -33,6 +33,10 @@ class RenderTest {
         Delivery.checkAllowed(reopened, 91_000L)
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w390dp-h844dp-xhdpi")
+    fun phone() = render("phone390", width = 780, height = 1688)
+    @Test @Config(qualifiers = "zh-rCN-w740dp-h900dp-xhdpi")
+    fun expanded() = render("fold740", width = 1480, height = 1800)
     @Test fun conversation() = render("chat")
     @Test fun drawer() = render("drawer", drawer = true)
     @Test fun settings() = render("settings", settings = true)

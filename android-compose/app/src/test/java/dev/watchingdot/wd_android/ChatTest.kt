@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatTest {
+    @Test fun combinedSearch() {
+        val photo = Message(42, false, "portrait.HEIC", true, 1700000000)
+        assertTrue(photo.matches("PORT", photo.localDay(), "图片"))
+        assertFalse(photo.matches("", "2000-01-01", "附件"))
+        assertFalse(photo.copy(file=false).matches("", "", "图片"))
+        assertFalse(photo.copy(file=false, notification=true).matches("", "", "文字"))
+        assertTrue(photo.copy(file=false, notification=true).matches("trait", "", "通知"))
+    }
     @Test fun fileLimit() {
         val bytes = ByteArray(8 * 1024 * 1024) { it.toByte() }
         assertArrayEquals(bytes, WdAttachmentRead.read(bytes.inputStream()))

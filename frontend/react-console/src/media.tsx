@@ -18,7 +18,8 @@ export function describeMedia(data:unknown,kind:Channel,now=Date.now()):Report{
  const a=record(data.archive)?data.archive:undefined
  const d=a?.[kind==='camera'?'phone':'desktop']
  const expired=kind==='camera'&&a&&(typeof a.at!=='number'||now-a.at>100000)
- const retained=expired?'信息已过期':!record(d)?'暂不可查':d.count===0?'暂无录像':typeof d.start==='string'?d.start+(typeof d.count==='number'?' · '+d.count+' 段':''):'开始时间未确认'
+ const stamp=record(d)&&typeof d.oldestStartMs==='number'&&Number.isSafeInteger(d.oldestStartMs)&&d.oldestStartMs>=1577836800000&&d.oldestStartMs<=now?new Date(d.oldestStartMs).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):null
+ const retained=expired?'信息已过期':!record(d)?'暂不可查':d.count===0?'暂无录像':stamp?stamp+' · '+d.count+' 段'+(typeof d.bytes==='number'?' · '+(d.bytes/1073741824).toFixed(2)+' GiB':'')+(typeof d.freeBytes==='number'?' · 剩余 '+(d.freeBytes/1073741824).toFixed(2)+' GiB':''):typeof d.start==='string'?d.start+(typeof d.count==='number'?' · '+d.count+' 段':''):'开始时间未确认'
  const unknown=data.stale===true
  return {active:!unknown&&data[kind==='camera'?'live':'active']===true,unknown,retained,wire:data}
 }

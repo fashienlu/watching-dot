@@ -32,6 +32,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SetupHistory();
         var path = Path.Combine(AppContext.BaseDirectory, "watching-dot.ico");
         AppWindow.SetIcon(path);
         var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
@@ -42,7 +43,7 @@ public sealed partial class MainWindow : Window
             width = Math.Min(width, (int)(area.Width * 0.92));
             height = Math.Min(height, (int)(area.Height * 0.92));
         }
-        AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
+        AppWindow.MoveAndResize(new RectInt32(capture ? -30000 : area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
         Forms.WindowsFormsSynchronizationContext.AutoInstall = false;
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("打开 Watching Dot", null, (_, _) => DispatcherQueue.TryEnqueue(Restore));
@@ -55,7 +56,7 @@ public sealed partial class MainWindow : Window
         icon.DoubleClick += (_, _) => DispatcherQueue.TryEnqueue(Restore);
         AppWindow.Closing += OnClosing;
         notice.Tick += (_, _) => { notice.Stop(); Toast.IsOpen = false; };
-        poll.Tick += async (_, _) => { if (!busy && !exiting && AppWindow.IsVisible) await ReadAsync(); };
+        poll.Tick += async (_, _) => { if (!busy && !exiting) { if(AppWindow.IsVisible)await ReadAsync(); if(AppWindow.IsVisible||ReceivePopups.IsOn)await RefreshHistoryAsync(); } };
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -69,7 +70,7 @@ public sealed partial class MainWindow : Window
         if (capture)
         {
             try { await VerifyAsync(); }
-            catch { Environment.ExitCode = 2; }
+            catch (Exception error) { File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"capture-failure.txt"),error.GetType().Name + error.StackTrace); Environment.ExitCode = 2; }
             finally { await QuitAsync(); }
         }
         else poll.Start();
@@ -131,6 +132,10 @@ public sealed partial class MainWindow : Window
     private void Navigate(bool settings)
     {
         if (narrow) Layout.IsPaneOpen = false;
+        History.Visibility = Visibility.Collapsed;
+        Body.Visibility = Visibility.Visible;
+        HistoryNav.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        HistoryNav.ClearValue(Control.ForegroundProperty);
         PageTitle.Text = settings ? "设置" : "服务总览";
         Settings.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
         Overview.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
@@ -142,6 +147,15 @@ public sealed partial class MainWindow : Window
         active.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
         (settings ? ServicesNav : SettingsNav).ClearValue(Control.ForegroundProperty);
         Body.ChangeView(null, 0, null, true);
+        if (new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
+        {
+            var visual = Microsoft.UI.Xaml.Hosting.ElementCompositionPreview.GetElementVisual(PageTitle);
+            var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+            fade.InsertKeyFrame(0, 0.45f);
+            fade.InsertKeyFrame(1, 1f);
+            fade.Duration = TimeSpan.FromMilliseconds(145);
+            visual.StartAnimation("Opacity", fade);
+        }
     }
 
     private Task ReadAsync() => RequestAsync(new { op = "status" });
@@ -297,11 +311,11 @@ public sealed partial class MainWindow : Window
     {
         if (current?.Snapshot?.Services.Length is not > 0 || current.Web) throw new InvalidDataException();
         var folder = await StorageFolder.GetFolderFromPathAsync(AppContext.BaseDirectory.TrimEnd('\\'));
-        async Task Save(string name)
+        async Task Save(string name, FrameworkElement? element = null)
         {
             await Task.Delay(600);
             var bitmap = new RenderTargetBitmap();
-            await bitmap.RenderAsync(Surface, (int)(Surface.ActualWidth * 1.25), (int)(Surface.ActualHeight * 1.25));
+            var target=element??Surface; await bitmap.RenderAsync(target, (int)(target.ActualWidth * 1.25), (int)(target.ActualHeight * 1.25));
             var file = await folder.CreateFileAsync(name, CreationCollisionOption.ReplaceExisting);
             using var stream = await file.OpenAsync(FileAccessMode.ReadWrite);
             var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
@@ -315,6 +329,13 @@ public sealed partial class MainWindow : Window
         Surface.RequestedTheme = ElementTheme.Light;
         Layout.IsPaneOpen = true;
         await Save("services.png");
+        ShowHistory(this, new RoutedEventArgs());
+        Query.Text = "路线";
+        await Task.Delay(200);
+        if (Events.Items.Count != 1) throw new InvalidDataException();
+        ResetHistory(this, new RoutedEventArgs());
+        await Save("messages.png");
+        await NoticeDialog(panel=>Save("sender.png",panel));
         Navigate(true);
         await Save("settings.png");
         Surface.RequestedTheme = ElementTheme.Dark;

@@ -1,6 +1,9 @@
 package dev.watchingdot.wd_android
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import dev.chrisbanes.haze.*
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -58,6 +61,7 @@ internal fun WatchingDot(
         val scope = rememberCoroutineScope()
         val focus = LocalFocusManager.current
         var settings by rememberSaveable { mutableStateOf(initialSettings) }
+        val haze = remember { HazeState() }
         val chatScroll = rememberLazyListState()
         val settingsScroll = rememberScrollState()
         var dockPx by remember { mutableIntStateOf(0) }
@@ -104,7 +108,7 @@ internal fun WatchingDot(
                         (if (error != null || success != null) 56.dp else 0.dp) + 12.dp
                     val inset = maxOf(minimum, measured) + 12.dp
                     Box(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
-                        Column(Modifier.fillMaxSize()) {
+                        Column(Modifier.fillMaxSize().hazeSource(haze)) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = if (short) 0.dp else 8.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = { focus.clearFocus(); scope.launch { drawer.open() } }) {
@@ -151,7 +155,7 @@ internal fun WatchingDot(
                             }
                             if (!settings) Composer(state, actions, draft, busy, short)
                             if (!keyboard && !short) {
-                                Glass(CircleShape) {
+                                Glass(CircleShape, Modifier.clip(CircleShape).hazeEffect(haze) { backgroundColor = colors.background; blurRadius = 12.dp }) {
                                     Row(Modifier.padding(4.dp)) {
                                         TabItem(!settings, "聊天", Icons.Default.Home) { select(false) }
                                         TabItem(settings, "设置", Icons.Default.Settings) { select(true) }
@@ -167,16 +171,16 @@ internal fun WatchingDot(
 }
 
 @Composable
-private fun Glass(shape: androidx.compose.ui.graphics.Shape, content: @Composable () -> Unit) {
+private fun Glass(shape: androidx.compose.ui.graphics.Shape, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val c = MaterialTheme.colorScheme
-    Surface(shape = shape, color = c.surface.copy(alpha = .96f), shadowElevation = 6.dp,
+    Surface(modifier = modifier, shape = shape, color = c.surface.copy(alpha = .89f), shadowElevation = 6.dp,
         border = BorderStroke(1.dp, c.outlineVariant), content = content)
 }
 
 @Composable
 private fun TabItem(active: Boolean, label: String, icon: ImageVector, click: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    Surface(onClick = click, shape = CircleShape, color = if (active) c.primaryContainer else Color.Transparent,
+    Surface(onClick = click, shape = CircleShape, color = animateColorAsState(if (active) c.primaryContainer else Color.Transparent, label = "tab").value,
         contentColor = if (active) c.onPrimaryContainer else c.onSurfaceVariant,
         modifier = Modifier.semantics { selected = active; role = Role.Tab }) {
         Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically,
@@ -190,20 +194,55 @@ private fun TabItem(active: Boolean, label: String, icon: ImageVector, click: ()
 @Composable
 private fun Conversation(state: Snapshot, actions: Actions, busy: Boolean, inset: Dp, scroll: LazyListState) {
     val c = MaterialTheme.colorScheme
-    val newest = state.messages.firstOrNull()?.seq
-    LaunchedEffect(newest) {
-        if (scroll.firstVisibleItemIndex <= 1) scroll.scrollToItem(0)
+    val scope = rememberCoroutineScope()
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var day by rememberSaveable { mutableStateOf("") }
+    var kind by rememberSaveable { mutableStateOf("全部") }
+    var selectedSeq by rememberSaveable { mutableStateOf<Long?>(null) }
+    val messages = remember(state.messages, query, day, kind, expanded) {
+        if (!expanded) state.messages else state.messages.filter { it.matches(query, day, kind) }
     }
-    if (state.messages.isEmpty()) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "结束搜索" else "查找记录") }
+        TextButton(onClick = {
+            expanded = false
+            selectedSeq = null
+            scope.launch { scroll.scrollToItem(0) }
+        }) { Text("回到最新") }
+    }
+    if (expanded) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true, label = { Text("正文或文件名") })
+            OutlinedTextField(day, { day = it }, Modifier.weight(1f), singleLine = true, label = { Text("年-月-日") })
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("全部","文字","图片","附件","通知").forEach { label ->
+                FilterChip(selected = kind == label, onClick = { kind = label }, label = { Text(label) })
+            }
+        }
+    }
+    LaunchedEffect(expanded, selectedSeq, query, kind, day) {
+        if (expanded) scroll.scrollToItem(0)
+        else selectedSeq?.let { seq ->
+            val index = messages.indexOfFirst { it.seq == seq }
+            if (index >= 0) scroll.scrollToItem(index)
+        }
+    }
+    val newest = messages.firstOrNull()?.seq
+    LaunchedEffect(newest) {
+        if (selectedSeq == null && scroll.firstVisibleItemIndex <= 1) scroll.scrollToItem(0)
+    }
+    if (messages.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(bottom = inset, start = 24.dp, end = 24.dp), contentAlignment = Alignment.Center) {
-            Text(if (state.paired == false) "在设置中配对 Big，开始对话。" else "暂无本地消息", color = c.onSurfaceVariant)
+            Text(if (expanded) "没有匹配记录" else if (state.paired == false) "在设置中配对 Big，开始对话。" else "暂无本地消息", color = c.onSurfaceVariant)
         }
     } else LazyColumn(
         state = scroll, modifier = Modifier.fillMaxSize(), reverseLayout = true,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = inset),
         verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom)
     ) {
-        items(state.messages, key = { it.seq }, contentType = { it.file }) { message ->
+        items(messages, key = { it.seq }, contentType = { it.file }) { message ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.outgoing) Arrangement.End else Arrangement.Start) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(.85f).wrapContentWidth(if (message.outgoing) Alignment.End else Alignment.Start),
@@ -212,6 +251,8 @@ private fun Conversation(state: Snapshot, actions: Actions, busy: Boolean, inset
                     shape = RoundedCornerShape(21.dp, 21.dp, if (message.outgoing) 5.dp else 21.dp, if (message.outgoing) 21.dp else 5.dp)
                 ) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) {
+                        if (message.at > 0) Text(message.localDay(), style = MaterialTheme.typography.labelSmall)
+                        if (expanded) TextButton(onClick = { selectedSeq = message.seq; expanded = false }) { Text("定位原消息", color = LocalContentColor.current) }
                         SelectionContainer { Text((if (message.file) "附件 · " else "") + message.body) }
                         if (message.file && !message.outgoing) TextButton(
                             enabled = !busy && state.allows("file:read"), onClick = { actions.pick(message) }
