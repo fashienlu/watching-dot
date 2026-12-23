@@ -20,7 +20,9 @@ class WdNotificationListener:NotificationListenerService(){
         WdNotificationAccess.setConnected(false)
         super.onListenerDisconnected()
     }
-    override fun onNotificationPosted(sbn:StatusBarNotification) {
+    override fun onNotificationPosted(sbn:StatusBarNotification)=capture(sbn,false)
+    override fun onNotificationRemoved(sbn:StatusBarNotification)=capture(sbn,true)
+    private fun capture(sbn:StatusBarNotification,removed:Boolean) {
         if(!ownerAllows(sbn.packageName))return
         val ticket=WdPower.ticket(applicationContext)
         try {
@@ -31,7 +33,7 @@ class WdNotificationListener:NotificationListenerService(){
                 val extras=sbn.notification?.extras
                 val title=extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.take(1024).orEmpty()
                 val text=(extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?:extras?.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.take(16384).orEmpty()
-                WdClient.notify(applicationContext,sbn.packageName,title,text,sbn.postTime/1000,sbn.notification.category.orEmpty())
+                WdClient.notify(applicationContext,sbn.packageName,title,text,sbn.postTime,NativeCapture.classify(sbn.notification),sbn.key,removed)
               }
             } catch(_:WdPower.Disabled) { return@execute } catch(_:Exception) { fail() } catch(_:LinkageError) { fail() }
           }

@@ -11,19 +11,20 @@ pub fn latest()->Option<(i64,String)>{
 }
 // pdh.h exposes this flag as a macro outside the generated Win32 metadata.
 const PDH_FMT_NOCAP100:u32=0x8000;
-const COUNTERS:[&str;7]=[
+const COUNTERS:[&str;8]=[
     r"\Processor(_Total)\% Processor Time",r"\PhysicalDisk(_Total)\Disk Read Bytes/sec",r"\PhysicalDisk(_Total)\Disk Write Bytes/sec",
     r"\Network Interface(*)\Bytes Received/sec",r"\Network Interface(*)\Bytes Sent/sec",
 
-    r"\GPU Engine(*)\Utilization Percentage",r"\GPU Process Memory(*)\Dedicated Usage"
+    r"\GPU Engine(*)\Utilization Percentage",r"\GPU Process Memory(*)\Dedicated Usage",
+    r"\GPU Adapter Memory(*)\Dedicated Usage"
 ];
-struct Counters { query:PDH_HQUERY, counters:[PDH_HCOUNTER;7], last:HashMap<u32,(u64,u64,std::time::Instant)> }
+struct Counters { query:PDH_HQUERY, counters:[PDH_HCOUNTER;COUNTERS.len()], last:HashMap<u32,(u64,u64,std::time::Instant)> }
 impl Drop for Counters {fn drop(&mut self){unsafe{PdhCloseQuery(self.query);}}}
 impl Counters{
     fn open()->Option<Self>{
         let mut q=null_mut();
         unsafe{if PdhOpenQueryW(null_mut(),0,&mut q)!=0{return None}}
-        let mut c=Self{query:q,counters:[null_mut();7],last:HashMap::new()};
+        let mut c=Self{query:q,counters:[null_mut();COUNTERS.len()],last:HashMap::new()};
         for (i,path) in COUNTERS.iter().enumerate(){
             let name=path.encode_utf16().chain([0]).collect::<Vec<_>>();
             unsafe{if PdhAddEnglishCounterW(q,name.as_ptr(),0,&mut c.counters[i])!=0{c.counters[i]=null_mut()}}
@@ -79,6 +80,7 @@ impl Counters{
             }
         }
         if let Some(peak)=engines.values().copied().reduce(f64::max){sys["gpu"]=json!(peak.min(100.))}
+        if let Some(mib)=adapter_mib(self.array(7)){sys["vramMiB"]=json!(mib)}
         let mut vram:HashMap<u32,f64>=HashMap::new();
         for (name,v) in self.array(6){if let Some((pid,_))=gpu_instance(&name){*vram.entry(pid).or_default()+=v/1048576.}}
         let mut owners=listen();let mut wanted=vec![(std::process::id(),"wd-shared".to_string())];
@@ -128,6 +130,29 @@ fn process(pid:u32)->Option<(u64,u64,Option<usize>)>{
         Some((ticks(birth),ticks(kernel)+ticks(user),(read!=0).then_some(mem.working_set)))
     }
 }
+// Adapter counters are gauges. Process counters can count shared allocations repeatedly.
+fn adapter_mib(samples: HashMap<String, f64>) -> Option<f64> {
+    fn identity(name: &str) -> Option<(u32,u32,u32)> {
+        let lower = name.to_ascii_lowercase();
+        let name = match lower.split_once('#') {
+            Some((base, suffix)) => { suffix.parse::<u32>().ok()?; base },
+            None => &lower,
+        };
+        let (luid, physical) = name.strip_prefix("luid_0x")?.split_once("_phys_")?;
+        let (hi, lo) = luid.split_once("_0x")?;
+        if hi.len()!=8 || lo.len()!=8 || !hi.bytes().chain(lo.bytes()).all(|c|c.is_ascii_hexdigit())
+            || !physical.bytes().all(|c|c.is_ascii_digit()) { return None }
+        Some((u32::from_str_radix(hi,16).ok()?, u32::from_str_radix(lo,16).ok()?, physical.parse().ok()?))
+    }
+    let mut unique = HashMap::new();
+    for (name, bytes) in samples {
+        if !bytes.is_finite() || bytes < 0.0 { continue }
+        if let Some(key) = identity(&name) {
+            unique.entry(key).and_modify(|v: &mut f64| *v = v.max(bytes)).or_insert(bytes);
+        }
+    }
+    unique.into_values().reduce(|a,b|a+b).filter(|v|v.is_finite()).map(|bytes|bytes/1_048_576.0)
+}
 fn gpu_instance(s:&str)->Option<(u32,&str)>{let (pid,part)=s.strip_prefix("pid_")?.split_once('_')?;Some((pid.parse().ok()?,part))}
 fn value(x:&PDH_FMT_COUNTERVALUE)->Option<f64>{let n=unsafe{x.Anonymous.doubleValue};(x.CStatus<=1&&n.is_finite()&&n>=0.).then_some(n)}
 fn listen()->HashMap<u16,u32>{
@@ -176,6 +201,39 @@ pub fn start(root:PathBuf){
 }
 #[cfg(test)]mod tests{
  use super::*;
+ #[test]fn adapter_identity_and_missing(){
+    let a="luid_0x00000000_0x000109DF_phys_0";
+    let sample=|xs:&[(&str,f64)]|adapter_mib(xs.iter().map(|(n,v)|(n.to_string(),*v)).collect());
+    assert_eq!(sample(&[]),None);
+    assert_eq!(sample(&[("_Total",99.),("pid_7_luid_0x00000000_0x000109DF_phys_0",42.),("unknown",1.),(a,f64::NAN)]),None);
+    assert_eq!(sample(&[(a,-1.)]),None);
+    assert_eq!(sample(&[(a,0.)]),Some(0.));
+    assert_eq!(sample(&[(a,1048576.),("LUID_0X00000000_0X000109df_PHYS_0#1",1048576.),
+        ("luid_0x00000000_0x000109df_phys_1",2097152.),("luid_0x00000000_0x00013431_phys_0",0.),
+        ("luid_0x00000001_0x000109df_phys_0",4194304.)]),Some(7.));
+ }
+ #[test]fn adapter_history_roundtrip(){
+    let path=std::env::temp_dir().join(format!("wd-adapter-test-{}.sqlite",std::process::id()));
+    assert!(!path.exists());
+    let mut c=Counters::open().unwrap();
+    let ports=HashMap::new();
+    let _=c.sample(&ports);
+    std::thread::sleep(Duration::from_millis(1250));
+    let (live,series)=c.sample(&ports).unwrap();
+    let sys=&live["system"];
+    assert_eq!(sys,&series["system:main"]);
+    let t=now();
+    history(&path,t,&series.to_string()).unwrap();
+    let db=rusqlite::Connection::open(&path).unwrap();
+    let stored:String=db.query_row("SELECT series FROM resource_samples WHERE at=?1",[t],|r|r.get(0)).unwrap();
+    assert_eq!(stored,series.to_string());
+    println!("system:main persisted={sys}");
+    c.counters[7]=null_mut();
+    let (missing,rows)=c.sample(&ports).unwrap();
+    assert!(missing["system"].get("vramMiB").is_none() && rows["system:main"].get("vramMiB").is_none());
+    assert!(rows["system:main"]["memMiB"].is_number());
+    drop(db);std::fs::remove_file(path).unwrap();
+ }
  #[test]fn windows_sample(){
     let mut c=Counters::open().unwrap();let mut ports=HashMap::new();ports.insert(18451,"codex-proxy".to_owned());
     println!("proxy listener mapped={}",listen().contains_key(&18451));let _=c.sample(&ports);std::thread::sleep(Duration::from_millis(1250));

@@ -12,7 +12,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
 
-internal data class Message(val seq: Long, val outgoing: Boolean, val body: String, val file: Boolean, val at: Long = 0, val notification: Boolean = false)
+internal data class Message(val seq: Long, val outgoing: Boolean, val body: String, val file: Boolean, val at: Long = 0, val notification: Boolean = false,val sourceApp:String="",val noticeTitle:String="",val noticeType:String="",val noticeState:String="",val rgba32:String="")
 internal data class Snapshot(
     val powered: Boolean = false, val paired: Boolean? = null,
     val scopes: Set<String> = emptySet(), val messages: List<Message> = emptyList(),
@@ -70,7 +70,10 @@ internal class ChatModel(private val app: Application) : AndroidViewModel(app) {
                 if (kind !in setOf("text", "message", "attachment", "notification")) return@mapNotNull null
                 val file = kind == "attachment"
                 Message(e.getLong("seq"), e.optString("source") != "big",
-                    if (file) e.getJSONObject("attachment").getString("name") else e.optString("body"), file, e.optLong("at"), kind == "notification")
+                    if (file) e.getJSONObject("attachment").getString("name") else e.optString("body"), file, e.optLong("publishedAt",e.optLong("at")), kind == "notification",
+                    e.optString("app"),e.optString("title"),e.optString("notificationType").ifBlank{if(kind=="notification")"未知" else ""},
+                    when(e.optJSONObject("capture")?.optString("state")){"posted"->"发布";"updated"->"更新";"removed"->"移除";else->""},
+                    e.optJSONObject("capture")?.optString("rgba32").orEmpty())
             }
         } else emptyList()
         return Snapshot(WdPower.enabled(app), paired, allowed, messages, WdNotificationAccess.state(app),
@@ -217,7 +220,7 @@ private val imageName = Regex("""\.(png|jpe?g|webp|gif|heic|heif|avif|bmp|tiff?)
 internal fun Message.localDay() = if (at <= 0) "" else
     java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date(at * 1000))
 internal fun Message.matches(query: String, day: String, kind: String): Boolean =
-    body.contains(query.trim(), ignoreCase = true) &&
+    listOf(body,sourceApp,noticeTitle,noticeType,noticeState).any{it.contains(query.trim(), ignoreCase = true)} &&
     (day.isBlank() || day.trim() == localDay()) && when (kind) {
         "通知" -> notification
         "图片" -> file && imageName.containsMatchIn(body)

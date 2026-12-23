@@ -78,7 +78,7 @@
        <DataTemplate>
         <Border CornerRadius="18" Padding="16,12" Margin="0,4" Background="{ThemeResource LayerFillColorDefaultBrush}">
          <StackPanel Spacing="5">
-          <TextBlock Text="{Binding Caption}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+          <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{Binding SourceIcon}" MaxHeight="32" MaxWidth="32"/><TextBlock Grid.Column="1" Text="{Binding Caption}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/></Grid>
           <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
           <TextBlock Text="{Binding Body}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
          </StackPanel>

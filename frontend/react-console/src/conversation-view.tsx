@@ -5,7 +5,7 @@ import {Button,Input} from './shadcn-controls'
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {readConversations,flip2Conversation,sendText,sendable,fetchFile,uploadFile,fileLimit,validName,type Entry,type Peer,type Attachment} from './conversation'
 import {validToken} from './actions'
-import {emptyNoticeFilters,noticeAt,noticeRange,noticeType,selectNotices,noticeGroups,type NoticeGroup} from './notice-filters'
+import {phase,emptyNoticeFilters,noticeAt,noticeRange,noticeType,selectNotices,noticeGroups,type NoticeGroup} from './notice-filters'
 import {emptyMessageSearch,isMessageSearch,latestMessage,matchingMessages,messageRange} from './message-navigation'
 const csrf=()=>document.querySelector<HTMLMetaElement>('meta[name="console-form"]')?.content??''
 export default function Conversation({notificationsOnly=false}:{notificationsOnly?:boolean}){
@@ -142,7 +142,7 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
     <label className="grid gap-1">分组<select aria-label="通知分组" className="min-h-11 rounded-lg border bg-card px-2" value={groupMode} onChange={e=>{const g=e.target.value;if(g==="none"||g==="date"||g==="app"||g==="type")setGroupMode(g)}}><option value="date">按日期</option><option value="app">按应用</option><option value="type">按类型</option><option value="none">不分组</option></select></label>
     <label className="flex min-h-11 items-center gap-2"><input type="checkbox" checked={showNoticeBody} onChange={e=>setShowNoticeBody(e.target.checked)}/> 在列表显示正文</label>
     <label className="grid gap-1">通知类型<select aria-label="通知类型" className="min-h-11 rounded-lg border bg-card px-2" value={filters.type} onChange={e=>setFilters({...filters,type:e.target.value})}><option value="">全部类型</option>{noticeTypes.map(t=><option key={t} value={t}>{t}</option>)}</select></label>
-    <label className="grid gap-1">通知状态<select aria-label="通知状态" className="min-h-11 rounded-lg border bg-card px-2" value={filters.state} onChange={e=>setFilters({...filters,state:e.target.value})}><option value="">全部状态</option><option>实时</option><option>常驻</option><option>前台服务</option></select></label>
+    <label className="grid gap-1">通知状态<select aria-label="通知状态" className="min-h-11 rounded-lg border bg-card px-2" value={filters.state} onChange={e=>setFilters({...filters,state:e.target.value})}><option value="">全部状态</option><option>发布</option><option>更新</option><option>移除</option><option>实时</option><option>常驻</option><option>前台服务</option></select></label>
 
     <label className="grid gap-1">开始日期<Input type="date" value={filters.from} onChange={e=>setFilters({...filters,from:e.target.value})}/></label>
     <label className="grid gap-1">结束日期（含当天）<Input type="date" value={filters.to} onChange={e=>setFilters({...filters,to:e.target.value})}/></label>
@@ -181,9 +181,9 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
   {shown.length>pageSize&&<Button htmlType="button" className="min-h-11" onClick={()=>setPageSize(n=>n+80)}>加载更多记录 · {pageSize} / {shown.length}</Button>}
   <ol ref={messageList} onScroll={e=>{const list=e.currentTarget;followLatest.current=list.scrollHeight-list.scrollTop-list.clientHeight<32}} className="relative mt-3 grid max-h-[32rem] gap-2 overflow-y-auto" aria-label={notificationsOnly?"通知记录":"对话记录"}>
    {(notificationsOnly?noticeGroups(visible,groupMode):[{label:"",rows:visible}]).map(group=><React.Fragment key={group.label}>{group.label&&<li className="sticky top-0 rounded-md bg-wd-card px-2 py-1 text-sm font-semibold">{group.label} · {group.rows.length} 条</li>}{group.rows.map(e=><li key={e.seq} data-seq={e.seq} data-side={notificationsOnly?"notice":e.out?"sent":"received"} tabIndex={notificationsOnly?undefined:-1} className={`wd-bubble min-w-0 rounded-lg border border-wd-line p-2 ${focusedMessage===e.seq&&!notificationsOnly?"ring-2 ring-wd-line":""}`}>
-    {notificationsOnly?<><p className="break-words text-sm font-semibold"><span aria-hidden="true">🔔 </span>{e.app||'未知应用'} · {peerName(e.peer)}</p>
+    {notificationsOnly?<><p className="break-words text-sm font-semibold"><SourceIcon raw={e.capture?.rgba32}/>{e.app||'未知应用'} · {peerName(e.peer)}</p>
     <dl className="grid gap-1 text-sm">
-      <div><dt className="inline font-medium">类型：</dt><dd className="inline">{e.notificationType||"未提供"}</dd></div>
+      <div><dt className="inline font-medium">类型：</dt><dd className="inline">{e.notificationType||"未知"}{e.capture&&" · "+phase(e)+" · v"+e.capture.version}</dd></div>
       <div><dt className="inline font-medium">时间：</dt><dd className="inline"><time dateTime={new Date(noticeAt(e)*1000).toISOString()}>{new Date(noticeAt(e)*1000).toLocaleString('zh-CN')}</time>{e.publishedAt===undefined?'（Big 接收）':''}</dd></div>
       <div><dt className="inline font-medium">标题：</dt><dd className="inline break-words">{e.title||'未提供'}</dd></div>
       {showNoticeBody||focusedMessage===e.seq?<div><dt className="inline font-medium">正文：</dt><dd className="inline whitespace-pre-wrap break-words">{e.body||'无正文'}</dd></div>:<div><dt className="inline font-medium">正文：</dt><dd className="inline"><Button htmlType="button" className="min-h-11" onClick={()=>setFocusedMessage(e.seq)}>查看正文</Button></dd></div>}
@@ -203,4 +203,14 @@ export default function Conversation({notificationsOnly=false}:{notificationsOnl
 
   </form>}
  </article>
+}
+
+function SourceIcon({raw}:{raw?:string}){
+ const ref=useRef<HTMLCanvasElement>(null)
+ useEffect(()=>{
+  if(!raw||!ref.current)return
+  const rgba=Uint8ClampedArray.from(atob(raw),c=>c.charCodeAt(0))
+  if(rgba.length===4096)ref.current.getContext('2d')?.putImageData(new ImageData(rgba,32,32),0,0)
+ },[raw])
+ return raw?<canvas className="inline-block mr-2 align-middle" ref={ref} width={32} height={32} aria-label="来源应用图标"/>:<span aria-hidden="true">🔔 </span>
 }

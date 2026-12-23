@@ -1,6 +1,7 @@
 import type {Entry} from './conversation.ts'
 export type NoticeFilters={app:string;peer:string;type:string;state:string;q:string;from:string;to:string;order:'newest'|'oldest'}
 export const emptyNoticeFilters:NoticeFilters={app:'',peer:'',type:'',state:'',q:'',from:'',to:'',order:'newest'}
+export const phase=(e:Entry)=>e.capture?({posted:'发布',updated:'更新',removed:'移除'})[e.capture.state]:''
 export const noticeAt=(e:Entry)=>e.publishedAt??e.at
 function noticeKindParts(e:Entry){
  const raw=e.notificationType?.trim()
@@ -30,8 +31,8 @@ export function selectNotices(entries:Entry[],hidden:ReadonlySet<string>,f:Notic
  return entries.filter(e=>{
   if(e.out||e.kind!=='notification'||hidden.has(e.app))return false
   const at=noticeAt(e),kind=noticeKindParts(e)
-  return (!f.app||e.app===f.app)&&(!f.peer||e.peer===f.peer)&&(!f.type||f.type===kind.type)&&(!f.state||f.state===kind.state)&&at>=range.from&&at<range.to&&
-   (!q||[e.app,e.title??'',e.body].some(value=>value.toLocaleLowerCase().includes(q)))
+  return (!f.app||e.app===f.app)&&(!f.peer||e.peer===f.peer)&&(!f.type||f.type===kind.type)&&(!f.state||f.state===kind.state||f.state===phase(e))&&at>=range.from&&at<range.to&&
+   (!q||[e.app,e.title??'',e.body,phase(e),e.notificationType??''].some(value=>value.toLocaleLowerCase().includes(q)))
  }).sort((a,b)=>(f.order==='newest'?-1:1)*(noticeAt(a)-noticeAt(b)||a.seq-b.seq))
 }
 

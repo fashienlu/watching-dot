@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.IO;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -8,8 +10,25 @@ using System.Threading.Tasks;
 
 namespace WatchingDot;
 
-public record HistoryRow(long Seq, DateTimeOffset At, string Origin, string Kind, string Flag, string Title, string Body, string? FileId=null, int Bytes=0, string? Digest=null)
+public record HistoryRow(long Seq, DateTimeOffset At, string Origin, string Kind, string Flag, string Title, string Body, string? FileId=null, int Bytes=0, string? Digest=null,string? Rgba32=null)
 {
+    public Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap? SourceIcon {
+        get {
+            if(Rgba32?.Length!=5464) return null;
+            var raw=new byte[4096];
+            if(!Convert.TryFromBase64String(Rgba32,raw,out int n)||n!=4096)return null;
+            for(int i=0;i<n;i+=4){
+                int alpha=raw[i+3], red=raw[i];
+                raw[i]=(byte)((raw[i+2]*alpha+127)/255);
+                raw[i+1]=(byte)((raw[i+1]*alpha+127)/255);
+                raw[i+2]=(byte)((red*alpha+127)/255);
+            }
+            var bitmap=new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap(32,32);
+            using(var pixels=bitmap.PixelBuffer.AsStream())pixels.Write(raw,0,n);
+            bitmap.Invalidate();
+            return bitmap;
+        }
+    }
     public string Caption => $"{Origin}   ·   {At:MM/dd HH:mm:ss}   ·   {Kind}   ·   {Flag}";
 }
 
@@ -29,7 +48,7 @@ public sealed partial class MainWindow
         e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
     private static HistoryRow FromEvent(JsonElement e)
     {
-        string? fileId=null, digest=null;int size=0;
+        string? fileId=null, digest=null, rgba=null;int size=0;
         var sent = Field(e, "source") == "big";
         var origin = sent ? "Big" : "Flip 2";
         var kind = Field(e, "kind");
@@ -40,7 +59,11 @@ public sealed partial class MainWindow
         var id = Field(e, "id");
         if (kind == "notification")
         {
-            kind = Field(e, "notificationType") is { Length: > 0 } k ? k : "通知";
+            kind = Field(e, "notificationType") is { Length: > 0 } k ? k : "未知";
+            if(e.TryGetProperty("capture",out var cap)&&cap.ValueKind==JsonValueKind.Object){
+                state=Field(cap,"state") switch {"posted"=>"发布","updated"=>"更新","removed"=>"移除",_=>"未知"};
+                rgba=Field(cap,"rgba32");
+            } else state="未知";
             if (Field(e, "app") is { Length: > 0 } app) origin = app;
             title = Field(e, "title") is { Length: > 0 } t ? t : origin;
             if (e.TryGetProperty("publishedAt", out var pub) && pub.ValueKind == JsonValueKind.Number &&
@@ -69,7 +92,7 @@ public sealed partial class MainWindow
             catch (JsonException) { kind = "文字"; }
         }
         else kind = "文字";
-        return new HistoryRow(e.GetProperty("seq").GetInt64(), DateTimeOffset.FromUnixTimeSeconds(at).ToLocalTime(), origin, kind, state, title, body,fileId,size,digest);
+        return new HistoryRow(e.GetProperty("seq").GetInt64(), DateTimeOffset.FromUnixTimeSeconds(at).ToLocalTime(), origin, kind, state, title, body,fileId,size,digest,rgba);
     }
     private async void ConnectMessages(object sender,RoutedEventArgs args)
     {
@@ -133,7 +156,7 @@ public sealed partial class MainWindow
         if(!since.HasValue){if(!reply.More)popupCursor=reply.Cursor;return;}
         popupCursor=reply.Cursor;
         var fresh=reply.Events.Where(e=>e.GetProperty("seq").GetInt64()>since.Value &&
-            Field(e,"source")==session.MessagePeer && Field(e,"target")=="big" && Field(e,"kind")=="notification").ToArray();
+            Field(e,"source")==session.MessagePeer && Field(e,"target")=="big" && Field(e,"kind")=="notification" && (!e.TryGetProperty("capture",out var cap)||cap.ValueKind!=JsonValueKind.Object||Field(cap,"state")=="posted")).ToArray();
         if(fresh.Length==0 || !await session.Messages.BannersAllowed() || exiting || !ReceivePopups.IsOn)return;
         var row=FromEvent(fresh[^1]);
         var title=(fresh.Length>1?$"{fresh.Length} 条 · ":"")+row.Origin+" · "+row.Title;
@@ -225,7 +248,7 @@ public sealed partial class MainWindow
             (Flag.SelectedIndex <= 0 || r.Flag == Flag.SelectedItem as string) &&
             (Origin.SelectedIndex <= 0 || r.Origin == Origin.SelectedItem as string) &&
             (Day.Date == null || r.At.LocalDateTime.Date == Day.Date.Value.Date) &&
-            new[]{r.Title,r.Body,r.Origin}.Any(v => v.Contains(text, StringComparison.OrdinalIgnoreCase))).ToArray();
+            new[]{r.Title,r.Body,r.Origin,r.Kind,r.Flag}.Any(v => v.Contains(text, StringComparison.OrdinalIgnoreCase))).ToArray();
     }
     private void ResetHistory(object sender, RoutedEventArgs args)
     {

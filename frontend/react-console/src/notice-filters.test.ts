@@ -34,3 +34,12 @@ test('legacy type grouping keeps category separate from style and live state',()
 })
 
 test("groups filtered notices without changing row order",()=>{const rows=selectNotices(events,new Set(),defaults);assert.deepEqual(noticeGroups(rows,"app").map(g=>[g.label,g.rows.map(e=>e.seq)]),[["mail",[3,2]],["calendar",[1]]]);assert.equal(noticeGroups(rows,"none")[0].rows.length,3)})
+import {readCapture} from './conversation.ts'
+test('native lifecycle, fixed icon and combined filters',()=>{
+ const wire={key:'a'.repeat(64),version:2,state:'updated',rgba32:'A'.repeat(5462)+'=='}
+ assert.equal(readCapture({...wire,version:0}),undefined)
+ assert.equal(readCapture({...wire,rgba32:'data:image/svg+xml'})?.rgba32,undefined)
+ const e:Entry={seq:4,peer:'phone',at:t(22,1),kind:'notification',app:'qa',body:'alpha',out:false,notificationType:'常驻 · 消息',capture:readCapture(wire)}
+ assert.equal(e.capture?.rgba32?.length,5464)
+ for(const state of ['常驻','更新'])assert.equal(selectNotices([e],new Set(),{...defaults,app:'qa',q:'alpha',type:'消息',state}).length,1)
+})

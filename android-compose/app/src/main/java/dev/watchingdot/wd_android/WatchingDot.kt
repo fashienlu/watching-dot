@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -200,8 +201,10 @@ private fun Conversation(state: Snapshot, actions: Actions, busy: Boolean, inset
     var day by rememberSaveable { mutableStateOf("") }
     var kind by rememberSaveable { mutableStateOf("全部") }
     var selectedSeq by rememberSaveable { mutableStateOf<Long?>(null) }
-    val messages = remember(state.messages, query, day, kind, expanded) {
-        if (!expanded) state.messages else state.messages.filter { it.matches(query, day, kind) }
+    var phase by rememberSaveable { mutableStateOf("") }
+    var classification by rememberSaveable { mutableStateOf("") }
+    val messages = remember(state.messages, query, day, kind, expanded,phase,classification) {
+        if (!expanded) state.messages else state.messages.filter { it.matches(query, day, kind) && (kind!="通知" || ((phase=="" || phase==it.noticeState) && (classification=="" || classification==it.noticeType))) }
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "结束搜索" else "查找记录") }
@@ -217,6 +220,10 @@ private fun Conversation(state: Snapshot, actions: Actions, busy: Boolean, inset
             OutlinedTextField(day, { day = it }, Modifier.weight(1f), singleLine = true, label = { Text("年-月-日") })
         }
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if(kind=="通知"){
+                listOf("发布","更新","移除").forEach{label-> FilterChip(selected=phase==label,onClick={phase=if(phase==label)"" else label},label={Text(label)})}
+                state.messages.filter{it.notification}.map{it.noticeType}.distinct().filter{it.isNotBlank()}.forEach{label-> FilterChip(selected=classification==label,onClick={classification=if(classification==label)"" else label},label={Text(label)})}
+            }
             listOf("全部","文字","图片","附件","通知").forEach { label ->
                 FilterChip(selected = kind == label, onClick = { kind = label }, label = { Text(label) })
             }
@@ -251,7 +258,21 @@ private fun Conversation(state: Snapshot, actions: Actions, busy: Boolean, inset
                     shape = RoundedCornerShape(21.dp, 21.dp, if (message.outgoing) 5.dp else 21.dp, if (message.outgoing) 21.dp else 5.dp)
                 ) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 11.dp)) {
-                        if (message.at > 0) Text(message.localDay(), style = MaterialTheme.typography.labelSmall)
+                        if(message.notification){
+                            val icon=remember(message.rgba32){runCatching {
+                                require(message.rgba32.length==5464)
+                                val raw=android.util.Base64.decode(message.rgba32,android.util.Base64.NO_WRAP)
+                                require(raw.size==4096)
+                                val pixels=IntArray(1024){i-> android.graphics.Color.argb(raw[4*i+3].toInt() and 255,raw[4*i].toInt() and 255,raw[4*i+1].toInt() and 255,raw[4*i+2].toInt() and 255)}
+                                android.graphics.Bitmap.createBitmap(pixels,32,32,android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+                            }.getOrNull()}
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                                if(icon!=null) Image(icon,null,Modifier.size(26.dp))
+                                Text(listOf(message.sourceApp,message.noticeType,message.noticeState).filter{it.isNotBlank()}.joinToString(" · "),style=MaterialTheme.typography.labelMedium)
+                            }
+                            if(message.noticeTitle.isNotBlank()) Text(message.noticeTitle,style=MaterialTheme.typography.titleSmall)
+                        }
+                        if (message.at > 0) Text(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",java.util.Locale.ROOT).format(java.util.Date(message.at*1000)), style = MaterialTheme.typography.labelSmall)
                         if (expanded) TextButton(onClick = { selectedSeq = message.seq; expanded = false }) { Text("定位原消息", color = LocalContentColor.current) }
                         SelectionContainer { Text((if (message.file) "附件 · " else "") + message.body) }
                         if (message.file && !message.outgoing) TextButton(

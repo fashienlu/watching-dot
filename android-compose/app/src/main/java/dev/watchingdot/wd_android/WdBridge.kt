@@ -56,15 +56,27 @@ internal object Vault {
         }
     }
 }
-internal class Queue(c:Context):SQLiteOpenHelper(c,"wd-outbox.db",null,1) {
+internal class Queue(c:Context,private val sealPayload:(String,String)->String=Vault::seal):SQLiteOpenHelper(c,"wd-outbox.db",null,1) {
     override fun onCreate(db:SQLiteDatabase){db.execSQL("CREATE TABLE outbox(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")}
     override fun onUpgrade(db:SQLiteDatabase,old:Int,new:Int){error("migration required")}
-    fun append(id:String, payload:JSONObject):Boolean {
+    fun capture(key:String,fingerprint:String,removed:Boolean,build:(Long,String)->Pair<String,JSONObject>):Boolean {
         val db=writableDatabase
         db.beginTransaction()
         try {
+            db.execSQL("CREATE TABLE IF NOT EXISTS capture_head(k TEXT PRIMARY KEY,rev INTEGER NOT NULL,fp TEXT NOT NULL,state TEXT NOT NULL)")
+            var revision=0L
+            var previous:String?=null
+            db.rawQuery("SELECT rev,fp,state FROM capture_head WHERE k=?",arrayOf(key)).use {
+                if(it.moveToFirst()){
+                    revision=it.getLong(0);previous=it.getString(2)
+                    if(it.getString(1)==fingerprint || (removed && previous=="removed"))return true
+                }
+            }
             if(db.rawQuery("SELECT count(*) FROM outbox",null).use{it.moveToFirst();it.getInt(0)}>=512)return false
-            db.execSQL("INSERT INTO outbox VALUES(?,?)",arrayOf(id,Vault.seal(payload.toString(),"outbox:$id")))
+            val state=NativeCapture.state(previous,removed)
+            val (id,payload)=build(++revision,state)
+            db.execSQL("INSERT INTO outbox VALUES(?,?)",arrayOf(id,sealPayload(payload.toString(),"outbox:$id")))
+            db.execSQL("INSERT OR REPLACE INTO capture_head VALUES(?,?,?,?)",arrayOf(key,revision,fingerprint,state))
             db.setTransactionSuccessful()
             return true
         } finally { db.endTransaction() }
@@ -195,16 +207,28 @@ internal object WdClient {
         schedule(c)
         settings(c)
     }
-    fun notify(c:Context,app:String,title:String,body:String,posted:Long,category:String) { synchronized(lock) {
+    fun notify(c:Context,app:String,title:String,body:String,postedMs:Long,category:String,platformKey:String,removed:Boolean) { synchronized(lock) {
         if(!WdNotificationAccess.mayDeliver(c) || !WdNotificationOwner.mayInspect(c.packageName,app,WdPower.enabled(c),WdNotificationAccess.enabledListeners(c)))return
         WdPower.requireOn(c)
         val conf=cfg(c)?:return
         if(!permits(conf,"notification:write"))return
-        val id=UUID.randomUUID().toString()
-        val req=WdBridge.core(WdBridge.command("notification").put("id",id).put("app",app).put("body",NoticePayload.bounded(body.ifBlank{title})))
-        if(posted>0)req.getJSONObject("body").put("title",title.take(1024)).put("publishedAt",posted)
-            .put("notificationType",category.filterNot{it.isISOControl()}.take(128))
-        if(!Queue(c).use{it.append(id,req)}){prefs(c).edit().putBoolean("overflow",true).apply()}
+        val device=conf.getString("device")
+        val key=NativeCapture.hash(device,app,platformKey)
+        val fingerprint=NativeCapture.hash(key,postedMs.toString(),title,body,category,removed.toString())
+        val icon=NativeCapture.icon(c,app)
+        val accepted=Queue(c).use{q->q.capture(key,fingerprint,removed){revision,state->
+            val id=UUID.nameUUIDFromBytes((key+":"+revision).toByteArray()).toString()
+            val req=WdBridge.core(WdBridge.command("notification").put("id",id).put("app",app).put("body",NoticePayload.bounded(body.ifBlank{title})))
+            val capture=JSONObject().put("key",key).put("version",revision).put("state",state)
+            if(icon!=null){
+                capture.put("appVersion",icon.first)
+                capture.put("rgba32",icon.second)
+            }
+            if(postedMs>=1000)req.getJSONObject("body").put("title",title.take(1024)).put("publishedAt",postedMs/1000)
+                .put("notificationType",category).put("capture",capture)
+            id to req
+        }}
+        if(!accepted){prefs(c).edit().putBoolean("overflow",true).apply()}
         schedule(c)
         WdMessagingService.signal()
     }}
@@ -251,6 +275,16 @@ internal object WdClient {
             for(i in 0 until group.length()){
                 val row=group.optJSONObject(i)?:continue
                 val seq=row.optLong("seq",0L)
+                if(row.optString("kind")=="notification"){
+                    val name="capture:"+row.optString("source")+":"+seq
+                    p.getString(name,null)?.let{sealed->
+                        val meta=JSONObject(Vault.open(sealed,name))
+                        for(field in meta.keys())row.put(field,meta.get(field))
+                        val cap=meta.getJSONObject("capture")
+                        val iconKey="source-icon:"+row.optString("source")+":"+row.optString("app")+":"+cap.optLong("appVersion",-1)
+                        p.getString(iconKey,null)?.let{cap.put("rgba32",Vault.open(it,iconKey))}
+                    }
+                }
                 if(seq>0)bySeq[seq]=row
             }
         }
@@ -275,26 +309,51 @@ internal object WdClient {
         if(scheduler.getPendingJob(1705)==null)scheduler.schedule(JobInfo.Builder(1705,service)
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(15*60*1000).setPersisted(true).build())
     }
-    fun sync(c:Context,cap:Int=40):Boolean=synchronized(lock){
+    fun sync(c:Context,cap:Int=40,realtime:Boolean=false):Boolean=synchronized(lock){
         if(!WdNotificationAccess.mayDeliver(c))return@synchronized false
         val conf=cfg(c)?:return@synchronized false
+        // Drain inbound commands before each bounded foreground upload batch.
+        if(realtime && permits(conf,"events:read"))refresh(c,conf)
         if(permits(conf,"notification:write"))Queue(c).use{q->
             for ((id,sealed) in q.page().take(cap)) {
                 val req=JSONObject(Vault.open(sealed,"outbox:$id"))
-                val receipt=try { json(request(c,conf,req)) } catch(e:TransportError){
+                val event=req.getJSONObject("body")
+                val data=event.optJSONObject("capture")
+                val cacheName="source-icon:"+conf.getString("device")+":"+event.optString("app")+":"+data?.optLong("appVersion",-1)
+                val reuse=data?.has("rgba32")==true && prefs(c).contains(cacheName)
+                val wire=if(reuse)JSONObject(req.toString()).also{it.getJSONObject("body").getJSONObject("capture").remove("rgba32")} else req
+                val receipt=try {
+                    try { json(request(c,conf,wire)) } catch(missing:TransportError){
+                        if(!reuse || missing.code!=409)throw missing
+                        json(request(c,conf,req))
+                    }
+                } catch(e:TransportError){
                     // Pre-metadata servers deny unknown JSON fields. Never retry ambiguous I/O
                     // errors with another body. Preserve ID and retain the encrypted queue until ACK.
                     if(e.code!=400)throw e
-                    val fallback=NoticePayload.legacy(req)?:throw e
-                    json(request(c,conf,fallback))
+                    val v32=JSONObject(req.toString())
+                    v32.getJSONObject("body").remove("capture")
+                    try { json(request(c,conf,v32)) } catch(old:TransportError) {
+                        if(old.code!=400)throw old
+                        json(request(c,conf,NoticePayload.legacy(v32)?:throw old))
+                    }
                 }
                 check(receipt.optString("id")==id&&receipt.optString("source")==conf.getString("device")
                     &&receipt.optString("target")=="big"&&receipt.optString("kind")=="notification"&&receipt.optLong("seq")>0){"未收到可验证回执"}
+                val body=req.getJSONObject("body")
+                body.optJSONObject("capture")?.let{cap->
+                    val name="capture:"+conf.getString("device")+":"+receipt.getLong("seq")
+                    val update=prefs(c).edit()
+                    val iconKey="source-icon:"+conf.getString("device")+":"+body.getString("app")+":"+cap.optLong("appVersion",-1)
+                    if(cap.has("rgba32"))update.putString(iconKey,Vault.seal(cap.remove("rgba32").toString(),iconKey))
+                    val details=JSONObject().put("capture",cap).put("title",body.optString("title")).put("notificationType",body.optString("notificationType")).put("publishedAt",body.optLong("publishedAt"))
+                    check(update.putString(name,Vault.seal(details.toString(),name)).commit())
+                }
                 q.ack(id)
             }
         }
         if(permits(conf,"notification:write") && Queue(c).use{it.page().isNotEmpty()})return@synchronized true
-        if(permits(conf,"events:read")) refresh(c,conf)
+        if(!realtime && permits(conf,"events:read")) refresh(c,conf)
         false
     }
     private fun refresh(c:Context,conf:JSONObject,alert:Boolean=true) {

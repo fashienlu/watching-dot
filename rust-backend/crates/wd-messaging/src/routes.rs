@@ -228,7 +228,7 @@ struct PolicyEdit {rev:i64,hidden:BTreeSet<String>}
 struct ClipboardInput {text:String}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields,rename_all="camelCase")]
-struct DeviceEvent { id:String,kind:crate::Kind,body:String,app:Option<String>,title:Option<String>,published_at:Option<i64>,notification_type:Option<String> }
+struct DeviceEvent { id:String,kind:crate::Kind,body:String,app:Option<String>,title:Option<String>,published_at:Option<i64>,notification_type:Option<String>,capture:Option<crate::capture::Capture> }
 enum Op {
     DevicePost(String,DeviceEvent),
     Clipboard(Option<String>,Option<String>,Option<String>),
@@ -304,6 +304,7 @@ fn run(db:&mut Store,op:Op,now:i64,phone_label:Option<&MobileDevice>,parallel:Op
                 if e.input.kind!=crate::Kind::Notification{continue}
                 let mut rows=stmt.query([e.seq])?;
                 if let Some(row)=rows.next()?{
+                    crate::capture::enrich(&db.0,e,v)?;
                     v["title"]=json!(row.get::<_,String>(0)?);
                     v["publishedAt"]=json!(row.get::<_,i64>(1)?);
                     v["notificationType"]=json!(row.get::<_,String>(2)?);
@@ -317,7 +318,7 @@ fn run(db:&mut Store,op:Op,now:i64,phone_label:Option<&MobileDevice>,parallel:Op
            (None,None,None)=>None,(Some(title),Some(at),Some(category))=>Some((title,at,category)),_=>return Err(Error::Invalid)
         };
         let input=Input{id:i.id,kind:i.kind,app:i.app,body:i.body};
-        Json(db.post_with_meta(&t,&input,now,meta)?).into_response()
+        Json(db.post_with_meta(&t,&input,now,meta,i.capture)?).into_response()
       }
       Op::Post(Some(t),_,i)=>Json(db.post_device(&t,&i,now)?).into_response(),
       Op::Post(None,Some(id),i)=>Json(db.post_big(&id,&i,now)?).into_response(),
@@ -604,6 +605,39 @@ mod tests {
         assert!(last.admit_transfer("device/events",&Method::POST).await.unwrap().is_some());
         drop(last);
         std::fs::remove_file(path).unwrap();
+    }
+    #[tokio::test]
+    async fn capture_revision_replay_and_icon_bounds(){
+        use base64::{Engine,engine::general_purpose::STANDARD};
+        let adapter=Adapter::new(Store::new(rusqlite::Connection::open_in_memory().unwrap()).unwrap(),
+            Arc::new(|_,_|true),Arc::new(|_,_|Box::pin(async {true})));
+        let r=adapter.router();
+        let (_,phone)=enroll(&r,&["events:read","notification:write"]).await;
+        let icon=STANDARD.encode([37u8;4096]);
+        let mut e=json!({"id":"n1","kind":"notification","app":"sample.qa","title":"synthetic","body":"same","publishedAt":1700000000,"notificationType":"消息","capture":{"key":"a".repeat(64),"version":1,"state":"posted","appVersion":8,"rgba32":icon}});
+        let post=|e:&Value|request(Method::POST,"device/events",&phone,e.to_string());
+        for _ in 0..2{hit(&r,post(&e),StatusCode::OK).await;}
+        e["id"]=json!("other");
+        hit(&r,post(&e),StatusCode::CONFLICT).await;
+        for (rev,state) in [(2,"updated"),(3,"removed")] {
+            e["id"]=json!(format!("n{rev}")); e["capture"]["version"]=json!(rev);
+            e["capture"]["state"]=json!(state); e["capture"]["rgba32"]=Value::Null;
+            hit(&r,post(&e),StatusCode::OK).await;
+        }
+        e["id"]=json!("n4");e["capture"]["key"]=json!("b".repeat(64));e["capture"]["version"]=json!(1);
+        e["capture"]["state"]=json!("posted");
+        for size in [4095,4097,5000]{
+            e["capture"]["rgba32"]=json!(STANDARD.encode(vec![0;size]));
+            hit(&r,post(&e),StatusCode::BAD_REQUEST).await;
+        }
+        e["capture"]["rgba32"]=json!(icon);
+        hit(&r,post(&e),StatusCode::OK).await;
+        let page=payload(hit(&r,request(Method::GET,"admin/events","admin",""),StatusCode::OK).await).await;
+        let rows=page["events"].as_array().unwrap();
+        assert_eq!(rows.len(),4);
+        assert_eq!(rows[1]["capture"]["rgba32"],icon);
+        assert_eq!(rows[2]["capture"]["state"],"removed");
+        assert_ne!(rows[3]["capture"]["key"],rows[0]["capture"]["key"]);
     }
     #[tokio::test]
     async fn original_notice_fields_retry_and_legacy_history(){

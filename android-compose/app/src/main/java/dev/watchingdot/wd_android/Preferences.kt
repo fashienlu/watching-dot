@@ -54,7 +54,8 @@ internal fun Preferences(state: Snapshot, busy: Boolean, actions: Actions, scrol
             var info by remember { mutableStateOf("") }
             val connection by WdMessagingService.state
             Text("跨设备消息 · $connection")
-            TextButton(enabled=state.powered && state.post,onClick={
+            if(!WdMessagingService.running)Text("未开启时，后台接收可能延迟。开启后会显示常驻同步通知，可随时停止。")
+            TextButton(enabled=WdMessagingService.running || (state.powered && state.post),onClick={
                 runCatching {
                     if(WdMessagingService.running) WdMessagingService.stop(context) else WdMessagingService.start(context)
                 }.onFailure{info="请检查通知权限、监听授权和配对"}

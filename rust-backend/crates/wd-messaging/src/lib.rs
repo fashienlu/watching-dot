@@ -1,3 +1,4 @@
+mod capture;
 mod auto_clipboard;
 use rand::{RngCore,rngs::OsRng};
 use rusqlite::{Connection,OptionalExtension,TransactionBehavior,params};
@@ -56,6 +57,8 @@ impl Store {
           CREATE TABLE IF NOT EXISTS wd_policy(singleton INTEGER PRIMARY KEY CHECK(singleton=1),rev INTEGER NOT NULL, hidden TEXT NOT NULL);
           INSERT OR IGNORE INTO wd_policy VALUES(1,0,'[]');
           CREATE TABLE IF NOT EXISTS wd_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,source TEXT NOT NULL,target TEXT NOT NULL,id TEXT NOT NULL,at INTEGER NOT NULL,payload TEXT NOT NULL,UNIQUE(source,id));
+          CREATE TABLE IF NOT EXISTS wd_source_icon(source TEXT,app TEXT,ver INTEGER,rgba BLOB NOT NULL CHECK(length(rgba)=4096),PRIMARY KEY(source,app,ver));
+          CREATE TABLE IF NOT EXISTS wd_capture(seq INTEGER PRIMARY KEY REFERENCES wd_events(seq) ON DELETE CASCADE,source TEXT NOT NULL,k TEXT NOT NULL,revision INTEGER NOT NULL,state TEXT NOT NULL,ver INTEGER,UNIQUE(source,k,revision));
           CREATE TABLE IF NOT EXISTS wd_notice_meta(seq INTEGER PRIMARY KEY REFERENCES wd_events(seq) ON DELETE CASCADE,title TEXT NOT NULL,published INTEGER NOT NULL,category TEXT NOT NULL);
           CREATE INDEX IF NOT EXISTS wd_event_target_seq ON wd_events(target,seq);
           CREATE INDEX IF NOT EXISTS wd_event_source_seq ON wd_events(source,seq);
@@ -218,9 +221,9 @@ impl Store {
         Ok(Event{seq,source:source.into(),target:target.into(),at,input: input.clone(),attachment:None})
     }
     pub fn post_device(&mut self,token:&str,input:&Input,now:i64)->Result<Event> {
-        self.post_with_meta(token,input,now,None)
+        self.post_with_meta(token,input,now,None,None)
     }
-    fn post_with_meta(&mut self,token:&str,input:&Input,now:i64,meta:Option<(String,i64,String)>)->Result<Event> {
+    fn post_with_meta(&mut self,token:&str,input:&Input,now:i64,meta:Option<(String,i64,String)>,capture:Option<capture::Capture>)->Result<Event> {
         if let Some((title,at,category))=&meta{
             if input.kind!=Kind::Notification || title.chars().count()>1024 || !(1..=8640000000000).contains(at)
                 || category.chars().count()>128 || category.chars().any(char::is_control){return Err(Error::Invalid)}
@@ -229,6 +232,7 @@ impl Store {
         let tx=self.0.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let id=Self::who(&tx,token,if input.kind==Kind::Text {MESSAGE} else {NOTICE},now)?;
         let e=Self::store(&tx,&id,"big",input,now)?;
+        if let Some(c)=capture{if meta.is_none(){return Err(Error::Invalid)} c.save(&tx,&e)?;}
         if let Some((title,published,category))=meta{
             tx.execute("INSERT OR IGNORE INTO wd_notice_meta VALUES(?1,?2,?3,?4)",params![e.seq,title,published,category])?;
             let same:bool=tx.query_row("SELECT title=?2 AND published=?3 AND category=?4 FROM wd_notice_meta WHERE seq=?1",params![e.seq,title,published,category],|r|r.get(0))?;

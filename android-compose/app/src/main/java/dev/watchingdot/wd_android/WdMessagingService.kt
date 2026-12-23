@@ -60,7 +60,7 @@ class WdMessagingService:Service() {
                     val generation=outbound.get()
                     try {
                         val app=applicationContext
-                        if(WdPower.during(app,ticket){WdClient.sync(app)})continue
+                        if(WdPower.during(app,ticket){WdClient.sync(app,cap=4,realtime=true)})continue
                         if(!isActive)break
                         onStatus("正在同步消息")
                         WdPower.during(app,ticket){WdClient.awaitChange(app)}
