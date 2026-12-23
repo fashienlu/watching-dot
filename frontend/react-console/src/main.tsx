@@ -10,6 +10,8 @@ import {PanelsTopLeft as AppstoreOutlined,Menu as MenuIcon,RotateCw as ReloadOut
 import {loadStatus,type Action,type Snapshot} from './status'
 import {actionAllowed,nativeCameraControl,submitAction,validToken} from './actions'
 import './theme.css'
+import {type ThemeMode,loadTheme,themeIsDark,applyTheme} from './theme-mode'
+import ReleaseNotes from './release-notes'
 import {serviceCards,stateText} from './service-cards'
 import {useServiceResources,serviceMetric} from './service-resources'
 import type {Service} from './status'
@@ -42,11 +44,14 @@ function App(){
   }
  }
  const [expandedMedia,setExpandedMedia]=useState<"camera"|"desktop">()
- const [dark,setDark]=useState(()=>matchMedia('(prefers-color-scheme: dark)').matches)
+ const [theme,setTheme]=useState<ThemeMode>(loadTheme)
+ const [systemDark,setSystemDark]=useState(()=>matchMedia('(prefers-color-scheme: dark)').matches)
+ const dark=themeIsDark(theme,systemDark)
  const [drawer,setDrawer]=useState(false)
  const [compact,setCompact]=useState(()=>matchMedia('(max-width: 991px)').matches)
  useEffect(()=>{const mq=matchMedia('(max-width: 991px)');const sync=()=>setCompact(mq.matches);mq.addEventListener('change',sync);return()=>mq.removeEventListener('change',sync)},[])
- useEffect(()=>{const m=matchMedia('(prefers-color-scheme: dark)');const f=()=>setDark(m.matches);m.addEventListener('change',f);return()=>m.removeEventListener('change',f)},[])
+ useEffect(()=>{const m=matchMedia('(prefers-color-scheme: dark)');const f=()=>setSystemDark(m.matches);m.addEventListener('change',f);return()=>m.removeEventListener('change',f)},[])
+ useEffect(()=>{applyTheme(theme,dark)},[theme,dark])
  useEffect(()=>{setDrawer(false)},[compact])
  useEffect(()=>{
    if(!compact||!drawer)return
@@ -148,7 +153,7 @@ function App(){
   <SidebarMenuItem key={id}><SidebarMenuButton asChild isActive={navPage===id}><a href={id==='devices'?'#tools':'#services'} aria-current={navPage===id?'page':undefined} aria-disabled={!!pending} onClick={e=>{e.preventDefault();navigate(id)}}><Icon aria-hidden/><span>{label}</span></a></SidebarMenuButton></SidebarMenuItem>)}
  </SidebarMenu></SidebarGroupContent></SidebarGroup></SidebarContent><SidebarFooter className="border-t p-4 text-xs text-muted-foreground">Big 控制台</SidebarFooter></Sidebar>
  <SidebarInset inert={compact&&drawer} className="wd-page min-w-0 px-4 pt-4 md:px-6 md:pt-6">
- <header className="mb-4 flex flex-wrap items-start justify-between gap-2"><div><p className="wd-eyebrow">BIG / WATCHING DOT</p><h1 className="text-xl font-semibold tracking-tight md:text-2xl">{page==="devices"?"设备工具":"服务总览"}</h1></div><Button aria-hidden={page==="devices"} disabled={page==="devices"} className="wd-refresh" aria-label="刷新状态" title="立即刷新状态" icon={<ReloadOutlined/>} onClick={()=>setRefresh(v=>v+1)}>{compact?"刷新":"刷新状态"}</Button></header>
+ <header className="mb-4 flex flex-wrap items-start justify-between gap-2"><div><p className="wd-eyebrow">BIG / WATCHING DOT</p><h1 className="text-xl font-semibold tracking-tight md:text-2xl">{page==="devices"?"设备工具":"服务总览"}</h1></div><div className="flex flex-wrap items-center gap-2"><label className="text-xs flex items-center gap-1">外观 <select aria-label="外观主题" className="rounded-lg border border-wd-line bg-wd-card px-2 min-h-9 text-sm" value={theme} onChange={e=>setTheme(e.target.value as ThemeMode)}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色 AMOLED</option></select></label><ReleaseNotes/><Button aria-hidden={page==="devices"} disabled={page==="devices"} className="wd-refresh" aria-label="刷新状态" title="立即刷新状态" icon={<ReloadOutlined/>} onClick={()=>setRefresh(v=>v+1)}>{compact?"刷新":"刷新状态"}</Button></div></header>
  {compact&&<nav className="wd-mobile-nav" aria-label="手机控制台导航"><Segmented block size="large" value={navPage}
   options={[{label:"服务",value:"services",icon:<AppstoreOutlined/>},{label:"工具",value:"devices",icon:<ToolOutlined/>}]} disabled={!!pending} onChange={navigate}/></nav>}
  {page==="devices"?<>
@@ -166,6 +171,7 @@ function App(){
  {!cards.length&&<Empty description="没有已登记的服务"/>}
  <Row gutter={{xs:12,lg:24}} className="wd-service-grid" aria-label="服务列表">{cards.map(({s,mounts,children,relay})=><Col xs={24} lg={24} xl={12} className="wd-service-column" key={s.id}><ProCard className="wd-service-card" data-wd-service={s.id} title={<ServiceTitle id={s.id} name={s.name}/>} extra={<span aria-label={s.name+'运行状态'}><ServiceState service={s} waiting={pending===s.id}/></span>} bordered>
  <div className="wd-service-actions">{control(s)}</div>
+ {s.id==='codex-proxy' && import.meta.env.VITE_WD_TAIL_DNS==='example.tailnet.ts.net' && <div className="wd-service-panel"><a href="https://example.tailnet.ts.net/codex/v1/models" target="_blank" rel="noopener noreferrer">HTTPS API: https://example.tailnet.ts.net/codex/v1</a></div>}
  <Collapse size="small" ghost expandIconPosition="end" destroyOnHidden className="wd-service-collapse"
   activeKey={openCards.includes(s.id)?[s.id]:[]} onChange={keys=>setCardOpen(s.id,keys.length>0)}
   items={[{key:s.id,label:s.id==='codex-proxy'?'代理用量、Key 与明细':s.id==='receiver'?'消息与通知设置':'服务参数与资源',children:<div aria-label={s.name+'详情'}>

@@ -14,3 +14,10 @@ test('combines WebDAV CPU and private memory only when both samples are present'
  assert.equal(latestServiceResource({t,v:{'webdav-c:main':7}},'cpu','webdav',t),undefined)
  assert.equal(latestServiceResource(both,'cpu','webdav',t+31000),undefined)
 })
+test('system:main is labeled total usage across graph/tooltip and never merged into Other; raw values unchanged',()=>{
+ const v={'system:main':1.234,'a':0.75};const h=parseHistory({labels:{'system:main':'Big · 系统',a:'其他服务'},points:[{t:1000,v}]})
+ assert.equal(h.labels['system:main'],'总用量')
+ assert.equal(h.labels.a,'其他服务')
+ assert.deepEqual(h.points[0].v,v)
+ const g=splitCpu(h,3);assert.deepEqual(g.major,['system:main']);assert.deepEqual(g.other,['a']);assert.equal(g.value(h.points[0],'__other__'),0.75)
+})

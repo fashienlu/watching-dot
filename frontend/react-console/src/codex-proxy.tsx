@@ -1,3 +1,4 @@
+import {canRequestKeyReveal,verifiedKeyUrl} from './key-access'
 import MeterPanel from './meter-panel'
 import {consoleFetch} from './console-session.ts'
 import React,{useCallback,useEffect,useRef,useState} from 'react'
@@ -123,7 +124,7 @@ export default function CodexProxyPanel(){
  const [shown,setShown]=useState<string>(),[secretBusy,setSecretBusy]=useState(false),[secretNotice,setSecretNotice]=useState('')
  const secretWork=useRef<AbortController|null>(null), generation=useRef(0)
  const authorized=/^[A-Za-z0-9_-]{40,60}$/.test(document.querySelector<HTMLMetaElement>('meta[name="console-form"]')?.content??'')
- const localAdmin=window.location.hostname==='localhost'||window.location.hostname==='127.0.0.1'
+ const localAdmin=canRequestKeyReveal(window.location)
  const clearSecrets=useCallback(()=>{
   generation.current++
   secretWork.current?.abort();secretWork.current=null
@@ -158,6 +159,12 @@ export default function CodexProxyPanel(){
   try{await navigator.clipboard.writeText(newKey);if(expected===generation.current)setSecretNotice('已复制新 Key。')}
   catch{if(expected===generation.current)setSecretNotice('无法写入剪贴板，可从此窗口手动复制。')}
  }
+ async function copyRevealed(){
+  if(!shown)return
+  const expected=generation.current
+  try{await navigator.clipboard.writeText(shown);if(expected===generation.current)setSecretNotice('已复制 Key。')}
+  catch{if(expected===generation.current)setSecretNotice('剪贴板权限不可用，可长按选中下方 Key 手动复制。')}
+ }
  async function useExisting(id:string,mode:'show'|'copy',available:boolean){
   if(!localAdmin||!available||secretWork.current||!(/^(?:[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|legacy-default)$/.test(id)))return
   const work=new AbortController();secretWork.current=work
@@ -167,13 +174,17 @@ export default function CodexProxyPanel(){
    if(work.signal.aborted)return
    if(typeof value.token!=='string'||!(/^[\x21-\x7E]{1,512}$/).test(value.token))throw Error()
    if(mode==='show')setShown(value.token)
-   else {await navigator.clipboard.writeText(value.token);if(!work.signal.aborted)setSecretNotice('已复制 Key。')}
+   else {
+    try{await navigator.clipboard.writeText(value.token);if(!work.signal.aborted)setSecretNotice('已复制 Key。')}
+    catch{if(!work.signal.aborted){setShown(value.token);setSecretNotice('浏览器暂不允许直接写入剪贴板，请再点击下方复制，或手动选取。')}}
+   }
   }catch{if(!work.signal.aborted)setSecretNotice('未能完成操作：凭证不可用，或未授予剪贴板权限。')}
   finally{if(secretWork.current===work){secretWork.current=null;setSecretBusy(false)}}
  }
+ const keyBlockReason=!authorized?'当前页面尚未取得授权，请刷新。':!localAdmin?'此入口只能管理 Key；原值仅 Big 本机 HTTPS 或本人 Tailscale HTTPS 可查看。':'';
  const secretButtons=(id:string,available:boolean)=><>
-  <Button size="small" disabled={!authorized||!localAdmin||!available||secretBusy} onClick={()=>void useExisting(id,'show',available)}>显示 Key</Button>
-  <Button size="small" disabled={!authorized||!localAdmin||!available||secretBusy} onClick={()=>void useExisting(id,'copy',available)}>复制 Key</Button>
+  <Button size="small" disabled={!authorized||!localAdmin||!available||secretBusy} title={keyBlockReason||(!available?'Key 无可查看原值或已停用。':undefined)} onClick={()=>void useExisting(id,'show',available)}>显示 Key</Button>
+  <Button size="small" disabled={!authorized||!localAdmin||!available||secretBusy} title={keyBlockReason||(!available?'Key 无可查看原值或已停用。':undefined)} onClick={()=>void useExisting(id,'copy',available)}>复制 Key</Button>
  </>
  return <section aria-label="Codex Proxy 专属设置">
   {!authorized&&<Alert type="warning" message="当前页面只读，请刷新控制台以验证管理权限。"/>}
@@ -181,8 +192,9 @@ export default function CodexProxyPanel(){
   <Tabs activeKey={tab} onChange={next=>{clearSecrets();setTab(next)}} items={[
    {key:'keys',label:'Key 与用量',children:<Space direction="vertical" style={{width:'100%'}}>
     <Typography.Text type="secondary">按 Key 计数。Token 只显示上游实报值，不记录请求和回复正文。</Typography.Text>
-    <Typography.Text type="secondary">已有 Key 的显示和复制仅限 Big 的 localhost / 127.0.0.1 管理入口；仅存摘要的历史 Key 无法恢复。</Typography.Text>
+    <Typography.Text type="secondary">仅 Big 本机或本人 Tailscale HTTPS 认证入口可显示、复制 Key；仅摘要的历史 Key 无法恢复。</Typography.Text>
 
+    {!localAdmin&&<Alert type="warning" message={<span>当前地址不能验证 Key 原值查看权限。请使用 Big 本机 HTTPS 或 <a href={verifiedKeyUrl} className="underline" target="_blank" rel="noopener noreferrer">本人 Tailscale HTTPS 控制台</a> 查看/复制。</span>}/>}
     {secretNotice&&!newKey&&!shown&&<span role="status">{secretNotice}</span>}
     {status&&!status.persisted&&<Alert type="warning" message="代理暂未确认统计已经写入磁盘。"/>}
     <Flex wrap="wrap" gap={8}>
@@ -224,8 +236,9 @@ export default function CodexProxyPanel(){
    <Typography.Paragraph style={{overflowWrap:'anywhere'}}><code>{newKey}</code></Typography.Paragraph>
    <span role="status">{secretNotice}</span>
   </Modal>
-  <Modal open={!!shown} title="完整 Key" footer={<Button onClick={clearSecrets}>关闭</Button>} onCancel={clearSecrets} destroyOnHidden maskClosable={false}>
-   <Typography.Paragraph style={{overflowWrap:'anywhere'}}><code>{shown}</code></Typography.Paragraph>
+  <Modal open={!!shown} title="查看 Key" footer={<><Button onClick={()=>void copyRevealed()}>复制 Key</Button><Button onClick={clearSecrets}>关闭</Button></>} onCancel={clearSecrets} destroyOnHidden maskClosable={false}>
+   <Typography.Paragraph style={{overflowWrap:'anywhere',userSelect:'text'}}><code>{shown}</code></Typography.Paragraph>
+   <span role="status">{secretNotice}</span>
   </Modal>
  </section>
 }

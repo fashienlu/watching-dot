@@ -1,3 +1,4 @@
+import {useDarkTheme} from './theme-mode'
 import {consoleFetch} from './console-session.ts'
 import {NativeSelect,NativeSelectOption} from './components/ui/native-select';import {Slider} from './components/ui/slider';import {Input,Collapse} from './shadcn-controls'
 import React,{useEffect,useRef,useState} from 'react'
@@ -5,9 +6,10 @@ import {init,use,type EChartsType} from 'echarts/core'
 import {LineChart} from 'echarts/charts'
 import {GridComponent,LegendComponent,TooltipComponent} from 'echarts/components'
 import {CanvasRenderer} from 'echarts/renderers'
-import {parseHistory,splitCpu,type History,type Metric} from './resource-data'
+import {parseHistory,splitCpu,formatResourceValue,type History,type Metric} from './resource-data'
 use([LineChart,GridComponent,LegendComponent,TooltipComponent,CanvasRenderer])
 export default function Resources(){
+ const dark=useDarkTheme()
  const [metric,setMetric]=useState<Metric>('cpu'),[minutes,setMinutes]=useState('15'),[raw,setRaw]=useState('3'),[threshold,setThreshold]=useState(3)
  const [history,setHistory]=useState<History>(),[error,setError]=useState('')
  const view=useRef<HTMLDivElement>(null),chart=useRef<EChartsType|null>(null)
@@ -30,9 +32,9 @@ export default function Resources(){
   const g=splitCpu(history,threshold)
   const keys=metric==='cpu'?[...g.major,...(g.other.length?['__other__']:[])]:[...new Set(history.points.flatMap(p=>Object.keys(p.v)))]
   const unit=metric==='memMiB'||metric==='vramMiB'?' MiB':metric==='cpu'||metric==='gpu'?'%':' KiB/s'
-  const dark=matchMedia('(prefers-color-scheme: dark)').matches
-  c.setOption({animation:false,color:dark?['#90c2ff','#54d7bd','#ffbc73','#c2a9ff','#ff95a2','#71d9f7']:['#1769dc','#007c69','#a45100','#7650c1','#b52853','#087688'],textStyle:{color:getComputedStyle(view.current!).color},grid:{top:50,left:65,right:24,bottom:30},legend:{top:4,bottom:'auto',type:'scroll',textStyle:{color:getComputedStyle(view.current!).color}},tooltip:{trigger:'axis',renderMode:'richText',valueFormatter:(v:unknown)=>String(v)+unit},xAxis:{type:'time',axisLabel:{hideOverlap:true,color:getComputedStyle(view.current!).color}},yAxis:{type:'value',min:0,axisLabel:{color:getComputedStyle(view.current!).color,formatter:'{value}'+unit}},series:keys.map(id=>({id,name:id==='__other__'?'其他':history.labels[id],type:'line',showSymbol:false,connectNulls:false,data:history.points.map(p=>[p.t,metric==='cpu'?g.value(p,id):p.v[id]??null])}))},true)
- },[history,metric,threshold])
+ 
+  c.setOption({animation:false,color:dark?['#f5f5f5','#54d7bd','#ffbc73','#c2a9ff','#ff95a2','#cee78d']:['#333333','#007c69','#a45100','#7650c1','#b52853','#5c781c'],textStyle:{color:getComputedStyle(view.current!).color},grid:{top:50,left:65,right:24,bottom:30},legend:{top:4,bottom:'auto',type:'scroll',textStyle:{color:getComputedStyle(view.current!).color}},tooltip:{trigger:'axis',renderMode:'richText',valueFormatter:(v:unknown)=>formatResourceValue(v,unit)},xAxis:{type:'time',axisLabel:{hideOverlap:true,color:getComputedStyle(view.current!).color}},yAxis:{type:'value',min:0,axisLabel:{color:getComputedStyle(view.current!).color,formatter:(v:number)=>formatResourceValue(v,unit)}},series:keys.map(id=>({id,name:id==='__other__'?'其他':history.labels[id],type:'line',showSymbol:false,connectNulls:false,data:history.points.map(p=>[p.t,metric==='cpu'?g.value(p,id):p.v[id]??null])}))},true)
+ },[history,metric,threshold,dark])
  const choice='min-h-11 rounded-lg border border-wd-line bg-wd-card px-2'
  return <section aria-labelledby="wd-resource-heading"><h2 id="wd-resource-heading" className="mb-3 text-xl font-semibold">资源曲线</h2><div className="flex flex-wrap items-center gap-3">
  <label>指标 <NativeSelect className={choice} value={metric} onChange={e=>setMetric(e.target.value as Metric)}><NativeSelectOption value="cpu">CPU</NativeSelectOption><NativeSelectOption value="memMiB">内存</NativeSelectOption><NativeSelectOption value="gpu">GPU</NativeSelectOption><NativeSelectOption value="vramMiB">显存</NativeSelectOption><NativeSelectOption value="diskReadKiBps">磁盘读</NativeSelectOption><NativeSelectOption value="netRxKiBps">网络收</NativeSelectOption><NativeSelectOption value="diskWriteKiBps">磁盘写</NativeSelectOption><NativeSelectOption value="netTxKiBps">网络发</NativeSelectOption></NativeSelect></label>
