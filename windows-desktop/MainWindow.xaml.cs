@@ -207,6 +207,10 @@ public sealed partial class MainWindow : Window
     {
         var dark=Surface.ActualTheme==ElementTheme.Dark;
         Surface.Background=Gray(dark?(byte)0:(byte)250);
+        NavigationSurface.Background=Gray(dark?(byte)0:(byte)248);
+        OverviewSurface.Background=Gray(dark?(byte)0:(byte)248);
+        // Opaque dark surface, no tint from Mica/system accent.
+        if(dark && SystemBackdrop is not null)SystemBackdrop=null;
         PaintTitleBar(dark);
         if(selectedNav is not null) SelectNav(selectedNav);
     }
@@ -466,7 +470,7 @@ public sealed partial class MainWindow : Window
         if(!actualChildren.SequenceEqual(new[]{2,0,1,1,0}))throw new InvalidOperationException("nested service rendering mismatch");
         if(managedFixture){
             var reader=session.ResourceReader??throw new InvalidOperationException("resource reader absent");
-            var release=await reader.ReadReleaseAsync(System.Threading.CancellationToken.None);if(release.GetProperty("version").GetString()!="v33.9"||release.GetProperty("notes")[0].GetProperty("version").GetString()!="v33.9")throw new InvalidOperationException("canonical release history mismatch");
+            var release=await reader.ReadReleaseAsync(System.Threading.CancellationToken.None);if(release.GetProperty("version").GetString()!="v33.10"||release.GetProperty("notes")[0].GetProperty("version").GetString()!="v33.10")throw new InvalidOperationException("canonical release history mismatch");
             await resources.TickAsync(reader,true);
             if(resources.VerifiedPointCount<1||!resources.VerifiedCardText("webdav").Contains("CPU 3.0%")||!resources.VerifiedCardText("codex-proxy").Contains("CPU 0.0%")||!resources.VerifiedCardText("obs-camera").Contains("CPU 0.4%"))throw new InvalidOperationException("resource endpoint or card values mismatch");
         }
@@ -502,6 +506,10 @@ public sealed partial class MainWindow : Window
         await Save("desktop-settings.png");
         if(((SolidColorBrush)Surface.Background).Color != Microsoft.UI.Colors.Black) throw new InvalidOperationException("amoled");
         if(!TitleBarMatches(true))throw new InvalidOperationException("native dark titlebar");
+        if(NavigationSurface.Background is not SolidColorBrush nav || nav.Color!=Microsoft.UI.Colors.Black ||
+           OverviewSurface.Background is not SolidColorBrush overview || overview.Color!=Microsoft.UI.Colors.Black ||
+           SystemBackdrop is not null)
+            throw new InvalidOperationException($"amoled sidebar/card/backdrop nav={NavigationSurface.Background?.GetType().Name}/{(NavigationSurface.Background as SolidColorBrush)?.Color} overview={OverviewSurface.Background?.GetType().Name}/{(OverviewSurface.Background as SolidColorBrush)?.Color} backdrop={SystemBackdrop?.GetType().Name}");
         ThemeChoice.SelectedIndex=1;
         await Task.Delay(250);
         if(Surface.ActualTheme!=ElementTheme.Light || ((SolidColorBrush)Surface.Background).Color.R!=250) throw new InvalidOperationException("light");

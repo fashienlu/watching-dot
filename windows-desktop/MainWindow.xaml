@@ -23,7 +23,7 @@
   </Grid>
   <SplitView Grid.Row="1" x:Name="Layout" OpenPaneLength="230" IsPaneOpen="True" DisplayMode="Inline" PaneBackground="Transparent">
    <SplitView.Pane>
-    <Border Margin="14,14,0,14" Padding="12,18" CornerRadius="22" Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+    <Border x:Name="NavigationSurface" Margin="14,14,0,14" Padding="12,18" CornerRadius="22" Background="{ThemeResource WdPanelSurfaceBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
      <Grid RowDefinitions="Auto,*,Auto">
       <TextBlock Text="Big" FontSize="17" FontWeight="SemiBold" Margin="8,0,0,24"/>
       <StackPanel Grid.Row="1" Spacing="6">
@@ -80,7 +80,7 @@
      <ListView x:Name="Events" Grid.Row="3" IsItemClickEnabled="True" ItemClick="LocateEvent" SelectionMode="Single">
       <ListView.ItemTemplate>
        <DataTemplate>
-        <Border CornerRadius="18" Padding="16,12" Margin="0,4" Background="{ThemeResource LayerFillColorDefaultBrush}">
+        <Border CornerRadius="18" Padding="16,12" Margin="0,4" Background="{ThemeResource WdPanelSurfaceBrush}">
          <StackPanel Spacing="5">
           <Grid ColumnSpacing="8"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Image Source="{Binding SourceIcon}" MaxHeight="32" MaxWidth="32"/><TextBlock Grid.Column="1" Text="{Binding Caption}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/></Grid>
           <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
@@ -98,7 +98,7 @@
         <TextBlock Style="{StaticResource Heading}" Text="运行状态"/>
         <TextBlock Grid.Column="1" x:Name="Updated" Style="{StaticResource Note}" VerticalAlignment="Center"/>
        </Grid>
-       <Border CornerRadius="18" Padding="16,18" Background="{ThemeResource LayerFillColorDefaultBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+       <Border x:Name="OverviewSurface" CornerRadius="18" Padding="16,18" Background="{ThemeResource WdPanelSurfaceBrush}" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
         <Grid ColumnDefinitions="*,*,*">
          <StackPanel Spacing="4"><TextBlock Text="●  运行中" Foreground="{ThemeResource SystemFillColorSuccessBrush}"/><TextBlock x:Name="Healthy" FontSize="32" FontWeight="SemiBold" Text="—"/></StackPanel>
          <StackPanel Grid.Column="1" Spacing="4"><TextBlock Text="!   异常" Foreground="{ThemeResource SystemFillColorCriticalBrush}"/><TextBlock x:Name="Errors" FontSize="32" FontWeight="SemiBold" Text="—"/></StackPanel>

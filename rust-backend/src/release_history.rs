@@ -1,6 +1,6 @@
 use serde_json::{Value,json};
 use std::path::Path;
-pub const CURRENT:&str="v33.9";
+pub const CURRENT:&str="v33.10";
 const HISTORY:&str=include_str!("release-history.json");
 fn valid_version(v:&str)->bool{
     let parts:Vec<_>=v.strip_prefix('v').unwrap_or("").split('.').collect();

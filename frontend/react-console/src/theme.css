@@ -5,23 +5,23 @@
  color-scheme: light dark;
  --background: light-dark(#ffffff,#000000);
  --foreground: light-dark(#202020,#f3f3f5);
- --card: light-dark(#fff,#151515);
+ --card: light-dark(#fff,#000000);
  --card-foreground: var(--foreground);
  --popover: var(--card);
  --popover-foreground: var(--foreground);
  --primary: light-dark(#262626,#f3f3f3);
  --primary-foreground: light-dark(#fff,#202020);
- --secondary: light-dark(#ebebeb,#2e2e2e);
+ --secondary: light-dark(#ebebeb,#191919);
  --secondary-foreground: var(--foreground);
  --muted: var(--secondary);
  --muted-foreground: light-dark(#515151,#b0b0b0);
- --accent: light-dark(#eeeeee,#343434);
+ --accent: light-dark(#eeeeee,#262626);
  --accent-foreground: var(--foreground);
  --destructive: light-dark(#b52837,#ff8c99);
  --border: light-dark(#dadada,#3c3c3c);
  --input: light-dark(#aaaaaa,#777777);
  --ring: light-dark(#262626,#f3f3f3);
- --sidebar: light-dark(#fdfdfd,#141414);
+ --sidebar: light-dark(#fdfdfd,#000000);
  --sidebar-foreground: var(--foreground);
  --sidebar-primary: var(--primary);
  --sidebar-primary-foreground: var(--primary-foreground);
@@ -128,10 +128,10 @@ body { font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-ser
 /* The rail and mobile dock float above an opaque reading surface. */
 .wd-console {
   --wd-emphasis:light-dark(#262626,#f3f3f3);
-  --wd-wash:light-dark(#f3f3f3,#151515);
-  --wd-tint:light-dark(#e8e8e8,#303030);
+  --wd-wash:light-dark(#f3f3f3,#000000);
+  --wd-tint:light-dark(#e8e8e8,#262626);
   --wd-seam:light-dark(#e3e3e3,#353535);
-  --wd-glass:light-dark(#f5f5f5ed,#171717ed);
+  --wd-glass:light-dark(#f5f5f5ed,#000000);
   background:var(--background);color:var(--foreground)
 }
 .wd-page {padding:36px clamp(24px,4vw,76px);overflow-wrap:anywhere}
@@ -256,5 +256,23 @@ body { font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-ser
  .wd-thread fieldset,.wd-thread .sm\:grid-cols-3 {grid-template-columns:minmax(0,1fr)}
 }
 
-:root[data-wd-theme=dark] { color-scheme:dark; }
+:root[data-wd-theme=dark] { color-scheme:dark; background-color:#000; }
 :root[data-wd-theme=light] { color-scheme:light; }
+
+/* AMOLED: keep the window, panels, navigation glass and conversation canvas genuinely black.
+   Selection/hover remain neutral gray; semantic chart/status colors and all light-mode rules remain intact. */
+:root[data-wd-theme=dark] .wd-console :is(.wd-toggle,.wd-mobile-nav,.wd-refresh) {
+  background:#000;backdrop-filter:none;
+}
+:root[data-wd-theme=dark] .wd-mobile-nav [role=tab][aria-selected=true] {
+  background:var(--wd-tint);color:var(--wd-emphasis);
+}
+:root[data-wd-theme=dark] :is(.wd-counts,.wd-service-collapse>[data-slot=accordion-item]>[data-slot=accordion-content],.wd-bubble:not([data-side=sent]),.wd-thread ol[aria-label]) {
+  box-shadow:inset 0 0 0 1px var(--border);
+}
+:root[data-wd-theme=dark] :is([data-slot=input],[data-slot=textarea],[data-slot=native-select],[data-slot=button][data-variant=outline]) {
+  background-color:#000;
+}
+:root[data-wd-theme=dark] :is([data-slot=native-select],[data-slot=button][data-variant=outline]):enabled:hover {
+  background-color:var(--accent);
+}
