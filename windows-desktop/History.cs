@@ -223,7 +223,7 @@ public sealed partial class MainWindow
     private void ShowHistory(object sender, RoutedEventArgs args)
     {
         Navigate(false);
-        Body.Visibility = Visibility.Collapsed;
+        StopMedia();Body.Visibility = Visibility.Collapsed;
         History.Visibility = Visibility.Visible;
         _ = RefreshHistoryAsync();
         PageTitle.Text = "消息中心";

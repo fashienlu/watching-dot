@@ -23,7 +23,8 @@ public sealed partial class MainWindow : Window
     private readonly DesktopSession session;
     private readonly Forms.NotifyIcon icon;
     private readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(5) };
-    private readonly NativeResourcePanel resources=new(); private NativeProxyPanel? proxyPanel; private NativeDavPanel? davPanel;
+    private readonly NativeResourcePanel resources=new(); private NativeProxyPanel? proxyPanel; private NativeDavPanel? davPanel; private NativeMediaPanel? cameraMedia,desktopMedia;
+    private void StopMedia(){cameraMedia?.Close();desktopMedia?.Close();}
     private readonly DispatcherTimer resourcePoll=new(){Interval=TimeSpan.FromSeconds(10)};
     private readonly DispatcherTimer notice = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly bool capture = Environment.GetCommandLineArgs().Contains("--verify-desktop");
@@ -63,7 +64,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += OnClosing;
         AppWindow.Changed += (window, _) => {
             if (!exiting && window.IsVisible && window.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
-                DispatcherQueue.TryEnqueue(() => { if (!exiting && window.IsVisible && window.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }) window.Hide(); });
+                DispatcherQueue.TryEnqueue(() => { if (!exiting && window.IsVisible && window.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }) {StopMedia();window.Hide();} });
         };
         notice.Tick += (_, _) => { notice.Stop(); Toast.IsOpen = false; };
         poll.Tick += async (_, _) => { if (!busy && !exiting) { if(AppWindow.IsVisible)await ReadAsync(); if(AppWindow.IsVisible||ReceivePopups.IsOn)await RefreshHistoryAsync(); } };
@@ -91,7 +92,7 @@ public sealed partial class MainWindow : Window
     {
         if (exiting) return;
         args.Cancel = true;
-        resources.Suspend();sender.Hide();
+        resources.Suspend();StopMedia();sender.Hide();
     }
 
     private void Restore()
@@ -107,7 +108,7 @@ public sealed partial class MainWindow : Window
     {
         if (exiting) return;
         exiting = true;
-        poll.Stop();resourcePoll.Stop();resources.Dispose();
+        poll.Stop();resourcePoll.Stop();resources.Dispose();StopMedia();
         notice.Stop();
         Surface.IsHitTestVisible = false;
         try { await session.DisposeAsync(); }
@@ -222,6 +223,7 @@ public sealed partial class MainWindow : Window
 
     private void Navigate(bool settings)
     {
+        if(settings)StopMedia();
         if (narrow) Layout.IsPaneOpen = false;
         History.Visibility = Visibility.Collapsed;
         Body.Visibility = Visibility.Visible;
@@ -295,7 +297,7 @@ public sealed partial class MainWindow : Window
         finally { updatingSwitch = false; }
         Endpoint.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         var address = enabled && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https"
-                      && (uri.AbsoluteUri == "https://your-big.example.invalid/wd" || capture && uri.AbsoluteUri=="https://127.0.0.1:19446/wd") ? uri : null;
+                      && (uri.AbsoluteUri == "https://host.example.ts.net/wd" || capture && uri.AbsoluteUri=="https://127.0.0.1:19446/wd") ? uri : null;
         Address.NavigateUri = address;
         Address.Content = address?.AbsoluteUri ?? "Big 入口不可用";
     }
@@ -341,7 +343,7 @@ public sealed partial class MainWindow : Window
         Errors.Text=cards.Count(c=>!Running(c.Service)&&!Idle(c.Service)).ToString();
         Rows.IsHitTestVisible=true;
         var fingerprint=System.Text.Json.JsonSerializer.Serialize(new{state.Controls,cards});
-        if(lastRows==fingerprint||proxyPanel?.IsBusy==true||davPanel?.IsBusy==true)return;lastRows=fingerprint;proxyPanel=null;davPanel=null;resources.ClearCards();Rows.Children.Clear();lastCardCount=-1;
+        if(lastRows==fingerprint||proxyPanel?.IsBusy==true||davPanel?.IsBusy==true )return;lastRows=fingerprint;proxyPanel=null;davPanel=null;resources.ClearCards();Rows.Children.Clear();lastCardCount=-1;
         foreach(var card in cards)
         {
             var service=card.Service;
@@ -359,6 +361,7 @@ public sealed partial class MainWindow : Window
                 content.Children.Add(new Border{BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(10),BorderBrush=new SolidColorBrush(Windows.UI.Color.FromArgb(60,127,140,155)),Child=part});
             }
                         content.Children.Add(resources.Card(service.Id));
+            if(service.Id is "obs-camera" or "obs-desktop"){var media=service.Id=="obs-camera"?(cameraMedia??=new NativeMediaPanel(()=>session.MediaReader,true)):(desktopMedia??=new NativeMediaPanel(()=>session.MediaReader,false));content.Children.Add(media.LaunchButton(()=>Surface.XamlRoot));}
             if(service.Id=="webdav") { davPanel=new NativeDavPanel(()=>session.DavReader,()=>WinRT.Interop.WindowNative.GetWindowHandle(this));content.Children.Add(davPanel.View); }
             if(service.Id=="codex-proxy"&&session.ProxyReader is BigMessages reader){proxyPanel=new NativeProxyPanel(reader);content.Children.Add(proxyPanel);}
             var expander=new Expander{Header="服务详细信息",Content=content,IsExpanded=expandedServices.Contains(service.Id),HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch};
@@ -406,7 +409,7 @@ public sealed partial class MainWindow : Window
     private static extern bool PostMessage(IntPtr hwnd, uint msg, nuint wParam, nint lParam);
 
     private async Task WaitFixtureToggle(bool expected) { for(int i=0;i<100;i++){if(!busy&&current?.Web==expected&&WebSwitch.IsOn==expected)return;await Task.Delay(100);}throw new InvalidOperationException("toggle timeout"); }
-    private async Task VerifyFixtureRoute(int expected) { using var h=BigMessages.LocalTls(new Uri("https://127.0.0.1:19446/"),new System.Net.CookieContainer(),true);using var c=new System.Net.Http.HttpClient(h){Timeout=TimeSpan.FromSeconds(5)};using var r=await c.GetAsync("https://127.0.0.1:19446/wd");if((int)r.StatusCode!=expected)throw new InvalidOperationException("unexpected fixture web status "+(int)r.StatusCode);if(expected==307&&r.Headers.Location?.AbsoluteUri!="https://your-big.example.invalid/wd")throw new InvalidOperationException("canonical route mismatch"); }
+    private async Task VerifyFixtureRoute(int expected) { using var h=BigMessages.LocalTls(new Uri("https://127.0.0.1:19446/"),new System.Net.CookieContainer(),true);using var c=new System.Net.Http.HttpClient(h){Timeout=TimeSpan.FromSeconds(5)};using var r=await c.GetAsync("https://127.0.0.1:19446/wd");if((int)r.StatusCode!=expected)throw new InvalidOperationException("unexpected fixture web status "+(int)r.StatusCode);if(expected==307&&r.Headers.Location?.AbsoluteUri!="https://host.example.ts.net/wd")throw new InvalidOperationException("canonical route mismatch"); }
     private async Task VerifyAsync()
     {
         for(int i=0;i<5 && (current?.Snapshot==null||current.Snapshot.Services.Length==0);i++){await Task.Delay(500);await ReadAsync();}
@@ -431,7 +434,7 @@ public sealed partial class MainWindow : Window
             await VerifyFixtureRoute(403);
         } else {
             await RequestAsync(new { op="web", enabled=true });
-            if (Address.NavigateUri?.AbsoluteUri != "https://your-big.example.invalid/wd") throw new InvalidDataException();
+            if (Address.NavigateUri?.AbsoluteUri != "https://host.example.ts.net/wd") throw new InvalidDataException();
             await RequestAsync(new { op="web", enabled=false });
             if (current?.Web != false || Address.NavigateUri != null) throw new InvalidDataException();
         }
@@ -463,7 +466,7 @@ public sealed partial class MainWindow : Window
         if(!actualChildren.SequenceEqual(new[]{2,0,1,1,0}))throw new InvalidOperationException("nested service rendering mismatch");
         if(managedFixture){
             var reader=session.ResourceReader??throw new InvalidOperationException("resource reader absent");
-            var release=await reader.ReadReleaseAsync(System.Threading.CancellationToken.None);if(release.GetProperty("version").GetString()!="v33.8"||release.GetProperty("notes")[0].GetProperty("version").GetString()!="v33.8")throw new InvalidOperationException("canonical release history mismatch");
+            var release=await reader.ReadReleaseAsync(System.Threading.CancellationToken.None);if(release.GetProperty("version").GetString()!="v33.9"||release.GetProperty("notes")[0].GetProperty("version").GetString()!="v33.9")throw new InvalidOperationException("canonical release history mismatch");
             await resources.TickAsync(reader,true);
             if(resources.VerifiedPointCount<1||!resources.VerifiedCardText("webdav").Contains("CPU 3.0%")||!resources.VerifiedCardText("codex-proxy").Contains("CPU 0.0%")||!resources.VerifiedCardText("obs-camera").Contains("CPU 0.4%"))throw new InvalidOperationException("resource endpoint or card values mismatch");
         }
@@ -471,6 +474,11 @@ public sealed partial class MainWindow : Window
         if(Rows.ActualWidth>=660&&Rows.ColumnDefinitions.Count<2)throw new InvalidOperationException("responsive card layout mismatch");
         await Save("desktop-services-parity.png");
         // Pure synthetic native Proxy statistics: no live key, private request or proxy process touched.
+        bool nativeArchiveFixture=false,nativeHlsFixture=false,nativeMediaModalFixture=false;int nativeMediaRequests=0;
+        if(managedFixture&&Environment.GetEnvironmentVariable("WD_SYNTHETIC_MEDIA_FIXTURE") is string fixtureFolder){var tested=await NativeMediaFixture.Run(ResourceArea,fixtureFolder);nativeArchiveFixture=tested.Archive;nativeHlsFixture=tested.Hls;nativeMediaRequests=tested.Requests;
+            var clipBytes=File.ReadAllBytes(Path.Combine(fixtureFolder,"clip.mp4"));
+            var modal=new NativeMediaPanel(()=>null,true,ct=>Task.FromResult(new NativeMediaState(true,true,"synthetic")), (clip,ct)=>Task.FromResult(new NativeArchiveStream(clipBytes.Length,(pos,n,token)=>Task.FromResult(clipBytes.AsSpan((int)pos,n).ToArray()),ct)));
+            await modal.AssertFixture(Surface.XamlRoot,new NativeClip("2026-12-23 21:00:00",clipBytes.Length,new string('a',64)),()=>{Render(sample with{Services=sample.Services.Select(s=>s.Id=="obs-camera"?s with{Detail="synthetic refreshed"}:s).ToArray()});});nativeMediaModalFixture=true;}
         bool nativeProxyMeterFixture=false;
         if(managedFixture){
             var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -517,7 +525,7 @@ public sealed partial class MainWindow : Window
         await Task.Delay(400);
         await ReadAsync();
         if (!AppWindow.IsVisible || session.ProcessId != pid || current?.Snapshot == state || current?.Snapshot == null) throw new InvalidOperationException("restore");
-        File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"desktop-ok.json"),System.Text.Json.JsonSerializer.Serialize(new { pid, services=state.Services.Length, controls=state.Controls.Length, webToggle=true, trayRestore=true, closeToTray=true, backendPid, managedFixture, realRoutes=managedFixture, themes=true, nativeTitleBar=true, catalogCards=5, nestedParity=true, resourceFixture=managedFixture, responsiveColumns=Rows.ColumnDefinitions.Count,nativeProxyMeterFixture }));
+        File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"desktop-ok.json"),System.Text.Json.JsonSerializer.Serialize(new { pid, services=state.Services.Length, controls=state.Controls.Length, webToggle=true, trayRestore=true, closeToTray=true, backendPid, managedFixture, realRoutes=managedFixture, themes=true, nativeTitleBar=true, catalogCards=5, nestedParity=true, resourceFixture=managedFixture, responsiveColumns=Rows.ColumnDefinitions.Count,nativeProxyMeterFixture,nativeArchiveFixture,nativeHlsFixture,nativeMediaRequests,nativeMediaModalFixture }));
     }
 }
 

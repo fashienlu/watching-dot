@@ -4,14 +4,14 @@ import MeterPanel from './meter-panel'
 import {consoleFetch} from './console-session.ts'
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {Alert,Button,Collapse,Descriptions,Flex,Input,List,Modal,ConfirmModal,Select,Space,Tabs,Tag,Typography} from './shadcn-controls'
-import {callableModels,configuredIngresses,management,protocolLabels,requestRoutes,type Protocol} from './codex-proxy-inventory'
+import {callableModels,configuredIngresses,protocolLabels,requestRoutes,type Protocol} from './codex-proxy-inventory'
 type Usage={requests:number;failed:number;aborted:number;inputTokens:number;outputTokens:number;reportedTurns:number;lastAt:string|null;endpoints?:Record<string,Usage>}
 type ProxyKey={createdAt?:string|null;revealable?:boolean;id:string;label:string;revokedAt:string|null;usage:Usage}
 type Status={legacyRevealable?:boolean;legacyUsage?:Usage;recent?:Audit[];recentLimit?:number;keys:ProxyKey[];supportedModels:string[];efforts:string[];persisted:boolean;config:{defaultModel:string;runtime:string;effortByModel:Record<string,string>}}
 const ingresses=configuredIngresses({
- 'easytier.invalid':import.meta.env.VITE_WD_EASYTIER_HOST,
- 'tail-ip.invalid':import.meta.env.VITE_WD_TAIL_IP,
- 'tail-dns.invalid':import.meta.env.VITE_WD_TAIL_DNS,
+ easytier:import.meta.env.VITE_WD_EASYTIER_HOST,
+ tailscaleIp:import.meta.env.VITE_WD_TAIL_IP,
+ tailscaleDns:import.meta.env.VITE_WD_TAIL_DNS,
 })
 const url='/api/codex-proxy/admin'
 const auth='Authorization: Bearer <Key>'
@@ -89,12 +89,12 @@ function InventoryPanel({status,stale}:{status?:Status;stale:boolean}){
  return <Space direction="vertical" style={{width:'100%'}}>
   <Typography.Text strong>协议与后端</Typography.Text>
   <Typography.Text>已启用：Chat Completions、Responses、Ollama 兼容接口。</Typography.Text><Typography.Text>未启用：本地模型路由。Ollama 接口会转给 Codex，不在 Big 上运行模型。</Typography.Text>
-  <Typography.Text type="secondary">以下为部署配置，.invalid 表示尚未配置的示例地址。请在客户端所在网络核对连通性。</Typography.Text>
+  <Typography.Text type="secondary">仅显示实际配置的访问入口。</Typography.Text>
   <Collapse items={ingresses.map(ingress=>({key:ingress.id,label:<Flex wrap="wrap" align="center" gap={7}>
-   <Typography.Text strong>{ingress.label}</Typography.Text><Typography.Text code>{ingress.base}</Typography.Text>
+   <Typography.Text strong>{ingress.label}</Typography.Text><Typography.Text code>{ingress.base}/v1</Typography.Text>
   </Flex>,children:<Space direction="vertical" style={{width:'100%'}}>
    <Typography.Text type="secondary">{ingress.evidence}。{ingress.hint}</Typography.Text>
-   <Typography.Paragraph copyable={{text:ingress.base}}>服务根地址：<code>{ingress.base}</code></Typography.Paragraph>
+   {ingress.protocols.includes('ollama')&&<Typography.Paragraph copyable={{text:ingress.base}}>Ollama Base URL：<code>{ingress.base}</code></Typography.Paragraph>}
    {ingress.protocols.includes('responses')&&<Typography.Paragraph copyable={{text:ingress.base+'/v1'}}>OpenAI 客户端 Base URL：<code>{ingress.base}/v1</code></Typography.Paragraph>}
    <List size="small" dataSource={requestRoutes(ingress)} renderItem={path=><List.Item>
     <Typography.Paragraph copyable={{text:ingress.base+path}}><code>{path==='/v1/models'||path==='/api/tags'?'GET':'POST'} {ingress.base+path}</code></Typography.Paragraph>
@@ -109,7 +109,7 @@ function InventoryPanel({status,stale}:{status?:Status;stale:boolean}){
    <Flex wrap="wrap" gap={6} align="center"><Typography.Paragraph copyable={{text:id}}><code>{id}</code></Typography.Paragraph>
    {protocols.map(p=><Tag key={p}>{protocolLabels[p]}</Tag>)}</Flex>
   </List.Item>}/>
-  <Typography.Text type="secondary">管理员接口只在 Big 回环监听：{management.upstream}。Watchdog 通过自己的登录态和服务器端桥接访问它（{management.watchDog}），推理客户端不可用此接口。原默认 Key 沿用原来的推理路由；这里不读取或显示密钥。</Typography.Text>
+  <Typography.Text type="secondary">管理员接口仅供 Big 内部使用，不属于上述客户端访问入口。</Typography.Text>
  </Space>
 }
 function KeyActions({item,disabled,mutate}:{item:ProxyKey;disabled:boolean;mutate:(path:string,fields:Record<string,string>)=>Promise<void>}){

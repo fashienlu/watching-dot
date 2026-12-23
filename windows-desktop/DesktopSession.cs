@@ -19,7 +19,8 @@ internal sealed class DesktopSession : IAsyncDisposable
     private Process? owned;
     private BigMessages big=new();
     private BigMessages? resource;
-    private BigMessages? proxyReader,davReader;
+    private BigMessages? proxyReader,davReader,mediaReader;
+    internal BigMessages? MediaReader=>mediaReader;
     internal BigMessages? ProxyReader=>proxyReader;
     internal BigMessages? DavReader=>davReader;
     internal BigMessages? ResourceReader => resource;
@@ -48,7 +49,7 @@ internal sealed class DesktopSession : IAsyncDisposable
         owned = Process.Start(start) ?? throw new IOException();
         StartupTrace.Mark("host-process-created pid="+owned.Id);
         owned.BeginErrorReadLine();
-        var init=await ExchangeAsync(new { op = "init" }); StartupTrace.Mark("host-init ok="+init.Ok+" backendPid="+init.BackendPid); if(init.Ok&&init.LocalOrigin is not null){big.Dispose();big=new BigMessages(init.LocalOrigin);resource?.Dispose();resource=new BigMessages(init.LocalOrigin);proxyReader?.Dispose();proxyReader=new BigMessages(init.LocalOrigin,init.DesktopCapability);davReader?.Dispose();davReader=new BigMessages(init.LocalOrigin);Direct=false;} return init;
+        var init=await ExchangeAsync(new { op = "init" }); StartupTrace.Mark("host-init ok="+init.Ok+" backendPid="+init.BackendPid); if(init.Ok&&init.LocalOrigin is not null){big.Dispose();big=new BigMessages(init.LocalOrigin);resource?.Dispose();resource=new BigMessages(init.LocalOrigin);proxyReader?.Dispose();proxyReader=new BigMessages(init.LocalOrigin,init.DesktopCapability);davReader?.Dispose();davReader=new BigMessages(init.LocalOrigin);mediaReader?.Dispose();mediaReader=new BigMessages(init.LocalOrigin);Direct=false;} return init;
     }
     private async Task<Reply> ExchangeAsync(object message)
     {
@@ -123,7 +124,7 @@ internal sealed class DesktopSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await gate.WaitAsync();
-        try { disposed = true; big.Dispose(); resource?.Dispose(); resource=null;proxyReader?.Dispose();proxyReader=null;davReader?.Dispose();davReader=null; await StopAsync(true); }
+        try { disposed = true; big.Dispose(); resource?.Dispose(); resource=null;proxyReader?.Dispose();proxyReader=null;davReader?.Dispose();davReader=null;mediaReader?.Dispose();mediaReader=null; await StopAsync(true); }
         finally { gate.Release(); }
     }
 }
