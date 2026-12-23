@@ -23,10 +23,11 @@ internal sealed class NativeReleasePanel {
             var published=r.TryGetProperty("publishedAt",out var t)&&t.ValueKind==JsonValueKind.String&&DateTimeOffset.TryParseExact(t.GetString(),"yyyy-MM-dd'T'HH:mm:sszzz",CultureInfo.InvariantCulture,DateTimeStyles.None,out var date)?date.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss")+"（北京时间）":"未取得发布时间";
             content.Children.Clear();content.Children.Add(new TextBlock{Text=version+" · "+published,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
             using var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("wd-release-notes.json")??throw new InvalidOperationException();using var notes=JsonDocument.Parse(stream);
-            foreach(var line in notes.RootElement.EnumerateArray()){
-                var title=line.GetProperty("title").GetString()??"";if(title.Contains("v33.6")&&version!="v33.6")continue;
+            var source = r.TryGetProperty("notes",out var serverNotes)&&serverNotes.ValueKind==JsonValueKind.Array&&serverNotes.GetArrayLength()<=100 ? serverNotes : notes.RootElement;
+            foreach(var line in source.EnumerateArray()){
+                var title=line.GetProperty("title").GetString()??"";var rowVersion=line.GetProperty("version").GetString();if(!Version.TryParse(rowVersion?.Contains('.')==true?rowVersion.TrimStart('v'):rowVersion?.TrimStart('v')+".0",out var rv)||!Version.TryParse(version.TrimStart('v'),out var current)||rv.CompareTo(current)>0)continue;
                 var items=new StackPanel{Spacing=4};items.Children.Add(new TextBlock{Text=title,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
-                items.Children.Add(new TextBlock{Text=title.EndsWith(version,StringComparison.Ordinal)?published:line.GetProperty("date").GetString(),Opacity=.75,TextWrapping=TextWrapping.Wrap});
+                items.Children.Add(new TextBlock{Text=rowVersion==version?published:line.GetProperty("date").GetString(),Opacity=.75,TextWrapping=TextWrapping.Wrap});
                 foreach(var entry in line.GetProperty("items").EnumerateArray())items.Children.Add(new TextBlock{Text="• "+entry.GetString(),TextWrapping=TextWrapping.Wrap});content.Children.Add(items);
             }
         }catch{content.Children.Clear();content.Children.Add(new TextBlock{Text="暂未取得服务器版本，请稍后重新展开。",TextWrapping=TextWrapping.Wrap});}

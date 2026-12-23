@@ -26,7 +26,7 @@ internal sealed partial class BigMessages {
                 req.Content=new FormUrlEncodedContent(fields.Append(new KeyValuePair<string,string>("form_token",csrf)));
             }
             using var r=await client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,token);r.EnsureSuccessStatusCode();if(r.StatusCode==System.Net.HttpStatusCode.NoContent)return default;
-            const int max=512*1024;if(r.Content.Headers.ContentType?.MediaType!="application/json"||r.Content.Headers.ContentLength>max)throw new JsonException();
+            int max=path=="api/codex-proxy/admin/statistics"?2*1024*1024:512*1024;if(r.Content.Headers.ContentType?.MediaType!="application/json"||r.Content.Headers.ContentLength>max)throw new JsonException();
             using var stream=await r.Content.ReadAsStreamAsync(token);using var buf=new MemoryStream();var bytes=new byte[8192];int n;while((n=await stream.ReadAsync(bytes.AsMemory(),token))!=0){if(buf.Length+n>max)throw new JsonException();buf.Write(bytes,0,n);}buf.Position=0;
             using var doc=await JsonDocument.ParseAsync(buf,new JsonDocumentOptions{MaxDepth=24},token);return doc.RootElement.Clone();
         }finally{serial.Release();}

@@ -27,8 +27,10 @@ fn local(secret:String,method:&'static str,path:String,data:Vec<u8>)->Option<(u1
     c.set_write_timeout(Some(Duration::from_secs(1))).ok()?;
     write!(c,"{method} {path} HTTP/1.0\r\nHost: 127.0.0.1:{PORT}\r\nAuthorization: Bearer {secret}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",data.len()).ok()?;
     c.write_all(&data).ok()?;
-    let mut bytes=Vec::new();c.take((LIMIT+1) as u64).read_to_end(&mut bytes).ok()?;
-    if bytes.len()>LIMIT{return None}
+    // Only the bounded aggregate statistics endpoint needs a larger body; never enlarge secret or audit content responses.
+    let limit=if method=="POST" && path=="/admin/v1/statistics"{2*1024*1024}else{LIMIT};
+    let mut bytes=Vec::new();c.take((limit+1) as u64).read_to_end(&mut bytes).ok()?;
+    if bytes.len()>limit{return None}
     let i=bytes.windows(4).position(|w|w==b"\r\n\r\n")?;
     if i>4096{return None}
     let header=std::str::from_utf8(&bytes[..i]).ok()?;
@@ -153,17 +155,17 @@ pub async fn mutate(a:Shared,peer:SocketAddr,ingress_port:u16,h:HeaderMap,op:Str
  use super::*;
  #[test]fn secret_reveal_rejects_remote_and_forwarded_origin(){
    let peer:SocketAddr="127.0.0.1:40123".parse().unwrap();
-   let remote:SocketAddr="100.64.240.20:40123".parse().unwrap();
+   let remote:SocketAddr="100.72.32.8:40123".parse().unwrap();
    let mut h=HeaderMap::new();
    h.insert("host","127.0.0.1:18446".parse().unwrap());
    h.insert("origin","https://127.0.0.1:18446".parse().unwrap());
    h.insert("sec-fetch-site","same-origin".parse().unwrap());
    assert!(local_reveal_allowed(18446,peer,&h));
    assert!(!local_reveal_allowed(18446,remote,&h));
-   assert!(!local_reveal_allowed(18446,"192.168.240.21:40123".parse().unwrap(),&h));
-   assert!(!local_reveal_allowed(18446,"10.240.10.22:40123".parse().unwrap(),&h));
-   let mut lan=h.clone();lan.insert("host","192.168.240.23:18446".parse().unwrap());lan.insert("origin","https://192.168.240.23:18446".parse().unwrap());
-   assert!(!local_reveal_allowed(18446,"192.168.240.21:40123".parse().unwrap(),&lan));
+   assert!(!local_reveal_allowed(18446,"192.168.3.5:40123".parse().unwrap(),&h));
+   assert!(!local_reveal_allowed(18446,"10.1.1.2:40123".parse().unwrap(),&h));
+   let mut lan=h.clone();lan.insert("host","192.168.3.1:18446".parse().unwrap());lan.insert("origin","https://192.168.3.1:18446".parse().unwrap());
+   assert!(!local_reveal_allowed(18446,"192.168.3.5:40123".parse().unwrap(),&lan));
    assert!(!local_reveal_allowed(18447,peer,&h));
    h.remove("origin");
    assert!(!local_reveal_allowed(18446,peer,&h));
@@ -176,20 +178,20 @@ pub async fn mutate(a:Shared,peer:SocketAddr,ingress_port:u16,h:HeaderMap,op:Str
    std::fs::write(root.join("data/wd-serve-owner.txt"),"qa-owner@example.invalid").unwrap();
    assert!(super::super::entry::configure_owner(&root,true));
    let peer:SocketAddr="127.0.0.1:40123".parse().unwrap();
-   let remote:SocketAddr="100.64.240.20:40123".parse().unwrap();
+   let remote:SocketAddr="100.72.32.8:40123".parse().unwrap();
    let mut h=HeaderMap::new();
    h.insert("host",super::super::entry::DNS.parse().unwrap());
    h.insert("origin",format!("https://{}",super::super::entry::DNS).parse().unwrap());
    h.insert("sec-fetch-site","same-origin".parse().unwrap());
    h.insert("tailscale-user-login","qa-owner@example.invalid".parse().unwrap());
-   h.insert("x-forwarded-for","100.64.240.24".parse().unwrap());
+   h.insert("x-forwarded-for","100.64.0.2".parse().unwrap());
    h.insert("x-forwarded-proto","https".parse().unwrap());
    assert!(local_reveal_allowed(18450,peer,&h));
    assert!(!local_reveal_allowed(18446,peer,&h));
    assert!(!local_reveal_allowed(18450,remote,&h));
    let mut wrong=h.clone();wrong.insert("tailscale-user-login","other@example.invalid".parse().unwrap());
    assert!(!local_reveal_allowed(18450,peer,&wrong));
-   let mut wrong=h.clone();wrong.insert("x-forwarded-for","10.240.10.22".parse().unwrap());
+   let mut wrong=h.clone();wrong.insert("x-forwarded-for","10.1.1.2".parse().unwrap());
    assert!(!local_reveal_allowed(18450,peer,&wrong));
    let mut wrong=h.clone();wrong.insert("origin","https://evil.invalid".parse().unwrap());
    assert!(!local_reveal_allowed(18450,peer,&wrong));

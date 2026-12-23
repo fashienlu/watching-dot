@@ -295,7 +295,7 @@ public sealed partial class MainWindow : Window
         finally { updatingSwitch = false; }
         Endpoint.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         var address = enabled && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https"
-                      && (uri.AbsoluteUri == "https://wd-example.invalid/wd" || capture && uri.AbsoluteUri=="https://127.0.0.1:19446/wd") ? uri : null;
+                      && (uri.AbsoluteUri == "https://your-big.example.invalid/wd" || capture && uri.AbsoluteUri=="https://127.0.0.1:19446/wd") ? uri : null;
         Address.NavigateUri = address;
         Address.Content = address?.AbsoluteUri ?? "Big 入口不可用";
     }
@@ -406,7 +406,7 @@ public sealed partial class MainWindow : Window
     private static extern bool PostMessage(IntPtr hwnd, uint msg, nuint wParam, nint lParam);
 
     private async Task WaitFixtureToggle(bool expected) { for(int i=0;i<100;i++){if(!busy&&current?.Web==expected&&WebSwitch.IsOn==expected)return;await Task.Delay(100);}throw new InvalidOperationException("toggle timeout"); }
-    private async Task VerifyFixtureRoute(int expected) { using var h=BigMessages.LocalTls(new Uri("https://127.0.0.1:19446/"),new System.Net.CookieContainer(),true);using var c=new System.Net.Http.HttpClient(h){Timeout=TimeSpan.FromSeconds(5)};using var r=await c.GetAsync("https://127.0.0.1:19446/wd");if((int)r.StatusCode!=expected)throw new InvalidOperationException("unexpected fixture web status "+(int)r.StatusCode);if(expected==307&&r.Headers.Location?.AbsoluteUri!="https://wd-example.invalid/wd")throw new InvalidOperationException("canonical route mismatch"); }
+    private async Task VerifyFixtureRoute(int expected) { using var h=BigMessages.LocalTls(new Uri("https://127.0.0.1:19446/"),new System.Net.CookieContainer(),true);using var c=new System.Net.Http.HttpClient(h){Timeout=TimeSpan.FromSeconds(5)};using var r=await c.GetAsync("https://127.0.0.1:19446/wd");if((int)r.StatusCode!=expected)throw new InvalidOperationException("unexpected fixture web status "+(int)r.StatusCode);if(expected==307&&r.Headers.Location?.AbsoluteUri!="https://your-big.example.invalid/wd")throw new InvalidOperationException("canonical route mismatch"); }
     private async Task VerifyAsync()
     {
         for(int i=0;i<5 && (current?.Snapshot==null||current.Snapshot.Services.Length==0);i++){await Task.Delay(500);await ReadAsync();}
@@ -431,7 +431,7 @@ public sealed partial class MainWindow : Window
             await VerifyFixtureRoute(403);
         } else {
             await RequestAsync(new { op="web", enabled=true });
-            if (Address.NavigateUri?.AbsoluteUri != "https://wd-example.invalid/wd") throw new InvalidDataException();
+            if (Address.NavigateUri?.AbsoluteUri != "https://your-big.example.invalid/wd") throw new InvalidDataException();
             await RequestAsync(new { op="web", enabled=false });
             if (current?.Web != false || Address.NavigateUri != null) throw new InvalidDataException();
         }
@@ -463,12 +463,33 @@ public sealed partial class MainWindow : Window
         if(!actualChildren.SequenceEqual(new[]{2,0,1,1,0}))throw new InvalidOperationException("nested service rendering mismatch");
         if(managedFixture){
             var reader=session.ResourceReader??throw new InvalidOperationException("resource reader absent");
+            var release=await reader.ReadReleaseAsync(System.Threading.CancellationToken.None);if(release.GetProperty("version").GetString()!="v33.8"||release.GetProperty("notes")[0].GetProperty("version").GetString()!="v33.8")throw new InvalidOperationException("canonical release history mismatch");
             await resources.TickAsync(reader,true);
             if(resources.VerifiedPointCount<1||!resources.VerifiedCardText("webdav").Contains("CPU 3.0%")||!resources.VerifiedCardText("codex-proxy").Contains("CPU 0.0%")||!resources.VerifiedCardText("obs-camera").Contains("CPU 0.4%"))throw new InvalidOperationException("resource endpoint or card values mismatch");
         }
         await Task.Delay(300);ReflowServiceCards();
         if(Rows.ActualWidth>=660&&Rows.ColumnDefinitions.Count<2)throw new InvalidOperationException("responsive card layout mismatch");
         await Save("desktop-services-parity.png");
+        // Pure synthetic native Proxy statistics: no live key, private request or proxy process touched.
+        bool nativeProxyMeterFixture=false;
+        if(managedFixture){
+            var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var fake=new NativeProxyApi((path,fields,ct)=>{
+                if(path.EndsWith("/statistics"))return Task.FromResult(System.Text.Json.JsonSerializer.SerializeToElement(new{
+                    groups=new[]{new{requests=3,failed=0,inputTokens=100,outputTokens=20,kind="official"}},tips=true,bucketMs=300000,observedModels=new[]{"synthetic"},
+                    timeline=new[]{new{at=now-600000,key="legacy-default",model="synthetic",kind="official",totalTokens=40,inputTokens=30,cachedInputTokens=0,outputTokens=10,reasoningOutputTokens=0},new{at=now,key="legacy-default",model="synthetic",kind="official",totalTokens=80,inputTokens=70,cachedInputTokens=0,outputTokens=10,reasoningOutputTokens=0}},
+                    accounts=new[]{new{at=now,snapshot=new{five=new{remaining=90,reset=now/1000+1000},week=new{remaining=65,reset=now/1000+10000}}}},
+                    quotaHistory=new[]{new{account="qa",observations=2,sampled=false,points=new[]{new{at=now-600000,snapshot=new{five=new{remaining=95,reset=now/1000+1000},week=new{remaining=66,reset=now/1000+10000}}},new{at=now,snapshot=new{five=new{remaining=90,reset=now/1000+1000},week=new{remaining=65,reset=now/1000+10000}}}}}}
+                }));
+                throw new InvalidOperationException("fixture disallows other requests");
+            });
+            var meter=new NativeProxyMeterPanel(fake,System.Threading.CancellationToken.None){Width=340,HorizontalAlignment=HorizontalAlignment.Left};
+            meter.Inventory(new NativeProxySnapshot(new[]{new NativeProxyKey("legacy-default","Synthetic Key",true,0,0,false,null)},"synthetic","fixture",new[]{"synthetic"},new[]{"low"},new System.Collections.Generic.Dictionary<string,string>()));
+            ResourceArea.Children.Add(meter);await meter.Refresh();await Task.Delay(250);
+            if(!meter.VerifiedFixture)throw new InvalidOperationException("native Proxy narrow charts");
+            meter.Width=600;await Task.Delay(250);if(!meter.VerifiedFixture)throw new InvalidOperationException("native Proxy wide charts");
+            nativeProxyMeterFixture=true;await Save("desktop-native-proxy-meter.png",meter.FixtureChart);ResourceArea.Children.Remove(meter);
+        }
         Navigate(true);
         await Save("desktop-settings.png");
         if(((SolidColorBrush)Surface.Background).Color != Microsoft.UI.Colors.Black) throw new InvalidOperationException("amoled");
@@ -496,7 +517,7 @@ public sealed partial class MainWindow : Window
         await Task.Delay(400);
         await ReadAsync();
         if (!AppWindow.IsVisible || session.ProcessId != pid || current?.Snapshot == state || current?.Snapshot == null) throw new InvalidOperationException("restore");
-        File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"desktop-ok.json"),System.Text.Json.JsonSerializer.Serialize(new { pid, services=state.Services.Length, controls=state.Controls.Length, webToggle=true, trayRestore=true, closeToTray=true, backendPid, managedFixture, realRoutes=managedFixture, themes=true, nativeTitleBar=true, catalogCards=5, nestedParity=true, resourceFixture=managedFixture, responsiveColumns=Rows.ColumnDefinitions.Count }));
+        File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"desktop-ok.json"),System.Text.Json.JsonSerializer.Serialize(new { pid, services=state.Services.Length, controls=state.Controls.Length, webToggle=true, trayRestore=true, closeToTray=true, backendPid, managedFixture, realRoutes=managedFixture, themes=true, nativeTitleBar=true, catalogCards=5, nestedParity=true, resourceFixture=managedFixture, responsiveColumns=Rows.ColumnDefinitions.Count,nativeProxyMeterFixture }));
     }
 }
 

@@ -72,6 +72,8 @@ internal sealed class NativeProxyApi
         long Sum(string p)=>rows.Sum(r=>Count(r,p));
         return new(Sum("requests"),Sum("failed"),Sum("inputTokens"),Sum("outputTokens"),rows.Where(r=>r.TryGetProperty("kind",out var k)&&k.GetString()=="unknown").Sum(r=>Count(r,"requests")),j.TryGetProperty("tips",out var t)&&t.ValueKind==JsonValueKind.True);
     }
+    internal async Task<NativeProxyMeter> Meter(ProxyMeterQuery query,CancellationToken ct)=>NativeProxyMeter.Parse(await Post("statistics",ct,("config",query.Json())));
+    internal Task<JsonElement> SetTips(bool enabled,CancellationToken ct)=>Post("statistics-tips",ct,("config",JsonSerializer.Serialize(new{enabled})));
     internal Task<JsonElement> AuditSettings(CancellationToken ct)=>Post("request-content-settings",ct,("config","{}"));
     internal Task<JsonElement> SetDefaultAudit(bool enabled,int days,CancellationToken ct){
         if(days is <1 or >90)throw new ArgumentOutOfRangeException(nameof(days));

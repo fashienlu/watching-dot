@@ -14,18 +14,15 @@ internal sealed class NativeProxyPanel:StackPanel
     private readonly TextBlock message=new(){TextWrapping=TextWrapping.Wrap};
     private readonly TextBlock config=new(){TextWrapping=TextWrapping.Wrap};
     private readonly TextBox label=new(){PlaceholderText="Key 名称",MaxLength=64};
-    private bool busy; internal bool IsBusy=>busy;
+    private bool busy; private readonly NativeProxyMeterPanel meter; internal bool IsBusy=>busy||meter.IsBusy;
     internal NativeProxyPanel(BigMessages session):this(NativeProxyApi.Attach(session)){}
     internal NativeProxyPanel(NativeProxyApi api)
     {
-        this.api=api;Spacing=8;
+        this.api=api;Spacing=8;meter=new NativeProxyMeterPanel(api,lifetime.Token);
         Children.Add(new TextBlock{Text="Codex Proxy",FontSize=20});
         Children.Add(message);Children.Add(config);
         Children.Add(Button("刷新配置及 Key",Refresh));
-        Children.Add(Button("查看近 24 小时统计",async()=>{
-            var s=await api.Stats(lifetime.Token);
-            message.Text=$"请求 {s.Requests} · 失败 {s.Failed} · 已记录输入 {s.Input} · 已记录输出 {s.Output} · 用量未知 {s.UnknownRequests} 次";
-        }));
+        Children.Add(new Expander{Header="用量统计",Content=meter,HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch});
         Children.Add(label);
         Children.Add(Button("创建 Key",async()=>{
             if(!await Confirm("创建 Key？","新 Key 仅在本机对话框显示一次。没有授权的接收者不应取得 Key。"))return;
@@ -55,7 +52,7 @@ internal sealed class NativeProxyPanel:StackPanel
     private Button Button(string title,Func<Task> action){
         var b=new Button{Content=title};
         b.Click+=async(_,_)=>{
-            if(busy||lifetime.IsCancellationRequested)return;
+            if(IsBusy||lifetime.IsCancellationRequested)return;
             busy=true;b.IsEnabled=false;message.Text="";
             try{await action();}
             catch(OperationCanceledException){}
@@ -70,6 +67,7 @@ internal sealed class NativeProxyPanel:StackPanel
     private async Task Refresh(){
         var s=await api.Read(lifetime.Token);
         if(lifetime.IsCancellationRequested)return;
+        meter.Inventory(s);
         config.Text=$"默认模型：{s.Model} · {s.Runtime}\n模型档位："+string.Join("、",Array.ConvertAll(s.Models,m=>$"{m}：{s.Effort(m)}"));
         rows.Children.Clear();
         foreach(var k in s.Keys){
