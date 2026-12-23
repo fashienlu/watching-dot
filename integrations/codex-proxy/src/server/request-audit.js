@@ -7,6 +7,10 @@ const integer = (v,min,max) => Number.isInteger(v) ? numeric(v,min,max) : null;
 const size = v => Array.isArray(v) ? Math.min(v.length, 100000) : v == null ? 0 : 1;
 const mode = (v, set) => set.includes(v) ? v : null;
 const bytes = (value, encoding) => typeof value === "string" ? Buffer.byteLength(value, typeof encoding === "string" ? encoding : undefined) : ArrayBuffer.isView(value) ? value.byteLength : 0;
+// Only record a new unadvertised GPT label when the resolved route succeeded; never persist free-form client input.
+export function effectiveModel(name,advertised,ok){
+    return advertised(name) ?? (ok && typeof name==="string" && /^gpt-\d{1,2}\.\d{1,2}(?:-[a-z][a-z0-9-]{0,30})?$/i.test(name)?name:null);
+}
 export function startAudit(req,res,endpoint,keyId,state,mark) {
     const started = Date.now(), timer = process.hrtime.bigint();
     let outputBytes = 0, done = false;
@@ -34,7 +38,7 @@ export function startAudit(req,res,endpoint,keyId,state,mark) {
             outcome:aborted?"aborted":(res.statusCode>=400 || res.locals.proxyTurnFailed)?"failed":"ok",
             http:res.headersSent?res.statusCode:null, ms:elapsed(), firstByteMs,
             inBytes:inputSize,outBytes:outputBytes, client:family,
-            requestedModel:advertised(typeof p.model==="string"?p.model.replace(/:latest$/,""):null),model:advertised(meta.model),
+            requestedModel:advertised(typeof p.model==="string"?p.model.replace(/:latest$/,""):null),model:effectiveModel(meta.model,advertised,!aborted&&res.statusCode<400&&!res.locals.proxyTurnFailed),
             runtime:mode(meta.runtime,["pool","oneshot"]),effort:mode(meta.effort,efforts),
             requestedEffort:mode(p.reasoning?.effort ?? p.reasoning_effort,efforts),
             stream:typeof p.stream==="boolean"?p.stream:meta.streaming??null,

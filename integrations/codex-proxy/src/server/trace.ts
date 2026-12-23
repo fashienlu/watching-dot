@@ -1,7 +1,7 @@
 import { CONFIG } from "./config.js";
 
-const REDACT_KEY_RE = /(authorization|api[-_]?key|token|secret|password|cookie|set-cookie|credential|bearer)/i;
-const SECRET_VALUE_RE = /\b(?:sk|sk-proj|sess|ghp|github_pat|xox[baprs]|ya29|AKIA|ASIA)[A-Za-z0-9_\-]{12,}\b/g;
+const REDACT_KEY_RE = /(authorization|api[-_]?key|token|secret|password|cookie|set-cookie|credential|bearer|^body$|^prompt$|^messages$|^input$|^imageUrls$|^result$|^response$|^output$|^headers$|^responseHeaders$|^query$|^originalUrl$)/i;
+const SECRET_VALUE_RE = /\b(?:wdp_|sk-|sk|sk-proj|sess|ghp|github_pat|xox[baprs]|ya29|AKIA|ASIA)[A-Za-z0-9_\-]{12,}\b/g;
 const BEARER_VALUE_RE = /\bBearer\s+[A-Za-z0-9._~+\/=\-]{12,}\b/gi;
 const MAX_STRING = 64_000;
 const MAX_ARRAY = 200;

@@ -1,5 +1,6 @@
+import {markAuthorized,captureAuthorized} from './request-content.js';
 import {scope} from "./meter.js";
-import { startAdmin, stopAdmin, managedUsage, trackUsage } from './admin.js';
+import { startAdmin, stopAdmin, managedUsage, trackUsage, adminConfig } from './admin.js';
 import { AVAILABLE_MODELS } from '../adapter/openai-to-codex.js';
 import express, { type Express, type Request, type Response, type NextFunction } from "express";
 import { timingSafeEqual } from "node:crypto";
@@ -71,10 +72,16 @@ export function createApp(options: Pick<ServerOptions, "maxBodySize"> = {}): Exp
             const name = req.path.toLowerCase().replace(/\/$/, "");
             const canonical = name === "/responses" || name === "/chat/completions" ? "/v1" + name : name;
             const inference = req.method === "POST" && ["/v1/chat/completions","/v1/responses","/api/chat","/api/generate"].includes(canonical);
-            const discovery = (req.method === "GET" && ["/models","/v1/models","/api/tags","/v1/pricing","/pricing"].includes(name))
+            const discovery = (req.method === "GET" && ["/models","/v1/models","/v1/key-info","/api/tags","/v1/pricing","/pricing"].includes(name))
                 || (req.method === "POST" && name === "/api/show");
             const managed = (inference || discovery) && bearer ? managedUsage(bearer) : undefined;
             if (managed) {
+                markAuthorized(req,res,managed,canonical,inference?adminConfig()?.defaultModel:undefined);
+                if (req.method === "GET" && name === "/v1/key-info") {
+                    captureAuthorized(req,res);
+                    res.set("Cache-Control", "no-store").json({ name: managed.label });
+                    return;
+                }
                 res.locals.proxyKeyNamespace = managed.id;
                 if (inference)
                     trackUsage(req, res, managed.usage, canonical, managed.id);
@@ -117,6 +124,8 @@ export function createApp(options: Pick<ServerOptions, "maxBodySize"> = {}): Exp
     next();
   });
     app.use(express.json({ limit: options.maxBodySize || CONFIG.maxBodySize, verify(req,_res,buf){(req as import("node:http").IncomingMessage & {auditBodyBytes:number}).auditBodyBytes=buf.length;} }));
+  app.use((error:unknown,req:Request,res:Response,next:NextFunction)=>{const e=error as {type?:string};const large=e?.type==="entity.too.large";captureAuthorized(req,res,large?"body-too-large":"invalid-json");if(large||e?.type==="entity.parse.failed"){next(Object.assign(new Error(large?"Request body too large":"Invalid JSON request body"),{status:large?413:400,type:e.type}));return}next(error)});
+  app.use((req:Request,res:Response,next:NextFunction)=>{captureAuthorized(req,res);next()});
   app.use(createRouter());
   app.use((_req: Request, res: Response) => {
     const body = invalidRequestError("Not found");

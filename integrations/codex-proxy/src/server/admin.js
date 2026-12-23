@@ -1,3 +1,4 @@
+import * as requestContent from './request-content.js';
 import {importVerified} from './import-once.js';
 import * as meter from "./meter.js";
 import { recentLimit, startAudit } from "./request-audit.js";
@@ -63,7 +64,7 @@ export function managedUsage(token) {
         return;
     const digest = hash(token);
     const key = current.state.keys.find(k => !k.revokedAt && equal(k.digest, digest));
-    return key && { id: key.id, usage: key.usage };
+    return key && { id: key.id, label: key.label, usage: key.usage };
 }
 export const legacyUsage = () => current?.state.legacyUsage;
 function mark(u) { u.lastAt = new Date().toISOString(); if (current)
@@ -207,10 +208,21 @@ export async function startAdmin(defaults, supportedModels, legacyKey) {
     });
     app.use(express.json({ limit: "16kb" }));
     try{meter.init(file+".metrics.sqlite")}catch{console.warn("WD statistics unavailable")}
+    try{await requestContent.init(file+".request-content.sqlite",{known:[secret,legacyKey]})}catch{console.warn("WD request content audit unavailable")}
+    // All these routes are behind the localhost admin bearer middleware above.
+    const auditKeys=()=>state.keys.map(k=>k.id)
+    function auditRoute(path,handler){app.post("/admin/v1/request-content/"+path,async(req,res)=>{
+      try{const result=await handler(req.body??{});if(result===null){res.sendStatus(404);return}res.json(result)}
+      catch(e){res.sendStatus(e instanceof RangeError?400:503)}
+    })}
+    auditRoute("settings",b=>{if(!obj(b)||Object.keys(b).length)throw RangeError();return requestContent.settings(auditKeys())})
+    auditRoute("configure",b=>requestContent.configure(b,auditKeys()))
+    auditRoute("list",b=>requestContent.list(b))
+    auditRoute("detail",b=>{if(!obj(b)||Object.keys(b).length!==1)throw RangeError();return requestContent.detail(b.id)})
     app.post("/admin/v1/statistics",(req,res)=>{
-        const {from,to,keys=[],models=[]}=req.body??{};
+        const {from,to,keys=[],models=[],interval="auto"}=req.body??{};
         if(![keys,models].every(a=>Array.isArray(a)&&a.length<=256&&a.every(s=>typeof s==="string"&&s.length<=128)))return res.sendStatus(400);
-        try{res.json(meter.query(from,to,keys,models))}catch(e){res.sendStatus(e instanceof RangeError?400:503)}
+        try{res.json(meter.query(from,to,keys,models,interval))}catch(e){res.sendStatus(e instanceof RangeError?400:503)}
     });
     app.put("/admin/v1/statistics/tips",(req,res)=>{
         if(typeof req.body?.enabled!=="boolean")return res.sendStatus(400);
@@ -336,7 +348,7 @@ export async function stopAdmin() {
     current = undefined;
     if (s)
         await new Promise(r => { s.close(() => r()); s.closeAllConnections?.(); });
-    meter.close();
+    meter.close(); await requestContent.close();
     release?.();
 }
 //# sourceMappingURL=admin.js.map

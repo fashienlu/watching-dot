@@ -75,10 +75,10 @@ export async function boundary(read,work,identify=null){
     if(group.size){x.overlap=true;for(const other of group)other.overlap=true}
     group.add(x);active.set(key,group);
     const snap=async()=>{try{return limits(await read())}catch{return null}};
-    x.before=await snap();
+    x.before=await snap();x.beforeObserved=Date.now();
     try{return await work()}finally{
         x.after=await snap();
-        if(auto && (!x.account || x.account!==await identity())){x.account=null;x.before=null;x.after=null}
+        if(auto && (!x.account || x.account!==await identity())){x.account=null;x.before=null;x.after=null;x.beforeObserved=null}
         x.observed=Date.now();group.delete(x);
         if(!group.size)active.delete(key)
     }
@@ -110,24 +110,52 @@ export function save(row,local){
         kind:valid(u?.usage)?(u.estimated?'estimated':'official'):'unknown',
         tokens:valid(u?.usage)?Object.fromEntries(fields.map(k=>[k,u.usage[k]])):null,
         usd:Number.isFinite(u?.usd)?u.usd:null,account:x?.account??null,concurrent:!!x?.overlap,
-        observed:x?.observed??null,before:x?.before??null,after:x?.after??null};
+        observed:x?.observed??null,beforeObserved:x?.beforeObserved??null,before:x?.before??null,after:x?.after??null};
     db.prepare("INSERT OR IGNORE INTO facts VALUES(?,?,?)").run(row.id,Date.parse(row.at),JSON.stringify(data))
 }
-export function query(from,to,keys=[],models=[]){
-    if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<=from||to-from>366*86400000)throw RangeError();
-    const groups=new Map(),windows=new Map(),keySet=new Set(keys),modelSet=new Set(models);
-    for(const {at,data} of db.prepare("SELECT at,data FROM facts WHERE at>=? AND at<? ORDER BY at").iterate(from,to)){
-        const r=JSON.parse(data);
-        if(r.account&&r.observed && (windows.get(r.account)?.at??0)<r.observed)windows.set(r.account,{account:r.account,at:r.observed,snapshot:r.after??{five:null,week:null}});
-        if(keySet.size&&!keySet.has(r.key)||modelSet.size&&!modelSet.has(r.model))continue;
-        const day=Math.floor(at/86400000)*86400000;
-        const id=JSON.stringify([day,r.key,r.model,r.kind]);
-        const g=groups.get(id)??{day,key:r.key,model:r.model,kind:r.kind,requests:0,success:0,failed:0,limited:0,ms:0,concurrent:0,unknownPrice:0,usd:0,...zero()};
-        g.requests++;g[r.outcome==='ok'?'success':'failed']++;g.limited+=+(r.status===429);
+export const intervals={auto:0,'5m':300000,'15m':900000,'1h':3600000,'1d':86400000};
+export function query(from,to,keys=[],models=[],interval='auto'){
+    if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<=from||to-from>366*86400000||!Object.hasOwn(intervals,interval))throw RangeError();
+    const span=to-from;
+    const bucketMs=intervals[interval]||(span<=86400000?300000:span<=3*86400000?900000:span<=30*86400000?3600000:86400000);
+    if(Math.ceil(span/bucketMs)>2500)throw RangeError();
+    const groups=new Map(),timeline=new Map(),windows=new Map(),history=new Map(),observedModels=new Set(),keySet=new Set(keys),modelSet=new Set(models);
+    const validW=w=>w&&Number.isFinite(w.remaining)&&w.remaining>=0&&w.remaining<=100&&Number.isSafeInteger(w.reset)&&w.reset>0;
+    const quota=(account,at,snapshot,phase)=>{
+        if(!account||!Number.isSafeInteger(at)||at<from||at>=to)return;
+        const point={at,phase,snapshot:{five:validW(snapshot?.five)?snapshot.five:null,week:validW(snapshot?.week)?snapshot.week:null}};
+        if(!point.snapshot.five&&!point.snapshot.week)return;
+        let h=history.get(account);if(!h)history.set(account,h=[]);
+        h.push(point);
+        if((windows.get(account)?.at??0)<=at)windows.set(account,{account,...point});
+    };
+    const add=(table,id,base,r)=>{
+        const g=table.get(id)??{...base,requests:0,success:0,failed:0,limited:0,ms:0,concurrent:0,unknownPrice:0,usd:0,...zero()};
+        g.requests++;g[r.outcome==='ok'?'success':'failed']++;g.limited+=+(r.status===429||r.status==='429');
         g.ms+=r.ms;g.concurrent+=+r.concurrent;
         if(r.usd===null)g.unknownPrice++;else g.usd+=r.usd;
         if(r.tokens)for(const k of fields)g[k]+=r.tokens[k];
-        groups.set(id,g);
+        table.set(id,g);
+    };
+    // Select request-start buckets; separately include actual quota observations of requests spanning the range boundary.
+    for(const {at,data} of db.prepare("SELECT at,data FROM facts WHERE at<? AND (at>=? OR CAST(json_extract(data,'$.observed') AS INTEGER)>=?) ORDER BY at").iterate(to,from,from)){
+        const r=JSON.parse(data);
+        quota(r.account,r.beforeObserved,r.before,'before');
+        quota(r.account,r.observed,r.after,'after');
+        if(at<from)continue;
+        if(typeof r.model==='string'&&r.model)observedModels.add(r.model);else observedModels.add('__unknown__');
+        if((keySet.size&&!keySet.has(r.key))||(modelSet.size&&!modelSet.has(r.model??'__unknown__')))continue;
+        const day=Math.floor(at/86400000)*86400000, bucket=Math.floor((at+28800000)/bucketMs)*bucketMs-28800000;
+        add(groups,JSON.stringify([day,r.key,r.model,r.kind]),{day,key:r.key,model:r.model,kind:r.kind},r);
+        add(timeline,JSON.stringify([bucket,r.key,r.model,r.kind]),{at:bucket,key:r.key,model:r.model,kind:r.kind},r);
     }
-    return {tips:prefs(),groups:[...groups.values()],accounts:[...windows.values()]}
+    const quotaHistory=[...history].map(([account,points])=>{
+        points.forEach((p,i)=>p.index=i);points.sort((a,b)=>a.at-b.at||a.index-b.index);
+        const total=points.length;
+        // Bound response size with timestamped observations only, keeping endpoints. Never estimate or interpolate percentages.
+        const sampled=total>2000;
+        if(sampled){const step=(total-1)/1999;points=Array.from({length:2000},(_,i)=>points[Math.round(i*step)])}
+        return {account,observations:total,sampled,points:points.map(({index,...p})=>p)};
+    });
+    return {tips:prefs(),groups:[...groups.values()],accounts:[...windows.values()],bucketMs,timeline:[...timeline.values()],quotaHistory,observedModels:[...observedModels].sort()};
 }
