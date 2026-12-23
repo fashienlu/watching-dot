@@ -35,13 +35,6 @@ public record HistoryRow(long Seq, DateTimeOffset At, string Origin, string Kind
 public sealed partial class MainWindow
 {
     private HistoryRow[] historyRows = Array.Empty<HistoryRow>();
-    private static HistoryRow[] SampleRows() => new HistoryRow[] {
-        new(1, DateTimeOffset.Now.AddMinutes(-26), "Flip 2", "文字", "已接收", "Flip 2 → Big", "周六上午从博物馆出发。"),
-        new(2, DateTimeOffset.Now.AddMinutes(-20), "Big", "图片", "已排队", "Big → Flip 2", "路线.png"),
-        new(3, DateTimeOffset.Now.AddMinutes(-12), "日历", "提醒", "实时", "行程提醒", "周六 09:00 · 南门集合"),
-        new(4, DateTimeOffset.Now.AddMinutes(-8), "下载管理", "任务进度", "前台服务", "离线地图", "已下载 75%"),
-        new(5, DateTimeOffset.Now.AddMinutes(-3), "Flip 2", "附件", "已接收", "Flip 2 → Big", "周末行程.txt")
-    };
     private long historyCursor, policyRevision = -1;
     private bool loadingHistory;
     private static string Field(JsonElement e, string key) =>
@@ -168,7 +161,7 @@ public sealed partial class MainWindow
     private async Task RefreshHistoryAsync()
     {
         if(session.Direct && session.MessagePeer==null)return;
-        if (loadingHistory || capture || exiting || ((History.Visibility != Visibility.Visible || !AppWindow.IsVisible) && !(session.Direct && ReceivePopups.IsOn))) return;
+        if (!session.Direct || loadingHistory || capture || exiting || ((History.Visibility != Visibility.Visible || !AppWindow.IsVisible) && !(session.Direct && ReceivePopups.IsOn))) return;
         loadingHistory = true;
         try
         {
@@ -222,7 +215,7 @@ public sealed partial class MainWindow
     }
     private void SetupHistory()
     {
-        if (capture) { historyRows = SampleRows(); HistoryStatus.Text = "Flip 2 · 示例记录"; }
+        HistoryStatus.Text = "请先连接 Big";
         historyReady = false;
         PopulateFilters();
         ResetHistory(this, new RoutedEventArgs());
@@ -234,10 +227,7 @@ public sealed partial class MainWindow
         History.Visibility = Visibility.Visible;
         _ = RefreshHistoryAsync();
         PageTitle.Text = "消息中心";
-        ServicesNav.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        ServicesNav.ClearValue(Control.ForegroundProperty);
-        HistoryNav.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 23, 105, 220));
-        HistoryNav.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+        SelectNav(HistoryNav);
     }
     private void FilterHistory(object sender, object args)
     {

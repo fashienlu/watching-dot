@@ -1,9 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Net;
-using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -13,59 +10,41 @@ namespace WatchingDot;
 
 internal record Service(string Id, string Name, string Status, string Label, string? Detail);
 internal record Snapshot(long At, Service[] Services, string[] Controls);
-internal record Reply(bool Ok, bool Web, string? Url, Snapshot? Snapshot, string? Error, string? User, string? Password, long Cursor=0, JsonElement? Ack=null, JsonElement[]? Events=null, bool More=false, long PolicyRev=0);
+internal record Reply(bool Ok, bool Web, string? Url, Snapshot? Snapshot, string? Error, string? User, string? Password, long Cursor=0, JsonElement? Ack=null, JsonElement[]? Events=null, bool More=false, long PolicyRev=0, string? LocalOrigin=null, int BackendPid=0);
 
 internal sealed class DesktopSession : IAsyncDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly SemaphoreSlim gate = new(1);
     private Process? owned;
-    private readonly BigMessages big=new();
+    private BigMessages big=new();
     internal BigMessages Messages => Direct?big:throw new InvalidOperationException();
     internal bool Direct {get;private set;}
-    internal string? MessagePeer => Direct?big.Peer:Environment.GetEnvironmentVariable("WD_FLIP2_PEER_ID");
-    internal async Task ConnectMessages(){Direct=true;await big.Connect(CancellationToken.None);}
+    internal string? MessagePeer => Direct?big.Peer:null;
+    internal async Task ConnectMessages(){Direct=false;await big.Connect(CancellationToken.None);Direct=true;}
     internal Task<Reply> MessageAsync(object request,CancellationToken ct)=>
-        Direct?big.Send(request,ct):SendAsync(request).WaitAsync(ct);
+        Direct?big.Send(request,ct):throw new InvalidOperationException();
     private bool disposed;
-    public string Fingerprint { get; private set; } = "";
-    internal byte[] Certificate { get; private set; } = Array.Empty<byte>();
+    private bool statusReady;
     public int ProcessId => owned?.Id ?? 0;
 
     private async Task<Reply> InitializeAsync()
     {
+        statusReady=false;
         var directory = Path.Combine(AppContext.BaseDirectory, "backend");
         var utf8 = new UTF8Encoding(false);
-        var start = new ProcessStartInfo(Path.Combine(directory, "watching-dot.exe"), "--desktop-preview")
+        var start = new ProcessStartInfo(Path.Combine(directory, "wd-desktop-host.exe"), "--desktop-session")
         {
             WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardInputEncoding = utf8, StandardOutputEncoding = utf8
         };
-        if(Array.IndexOf(Environment.GetCommandLineArgs(),"--preview-captures")>=0)
-            start.Environment["LOCALAPPDATA"]=Directory.CreateTempSubdirectory("wd-desktop-capture-").FullName;
-        using var rsa = RSA.Create(2048);
-        var request = new CertificateRequest("CN=localhost", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        var san = new SubjectAlternativeNameBuilder();
-        san.AddDnsName("localhost");
-        san.AddIpAddress(IPAddress.Loopback);
-        request.CertificateExtensions.Add(san.Build());
-        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.1") }, false));
-        var now = DateTimeOffset.UtcNow;
-        using var cert = request.CreateSelfSigned(now.AddMinutes(-5), now.AddDays(7));
-        Certificate = cert.RawData;
-        Fingerprint = cert.GetCertHashString(HashAlgorithmName.SHA256);
+        StartupTrace.Mark("host-process-start");
         owned = Process.Start(start) ?? throw new IOException();
-        owned.BeginErrorReadLine(); // Drain without retaining or displaying sensitive output.
-        var key = rsa.ExportPkcs8PrivateKey();
-        try
-        {
-            return await ExchangeAsync(new { op = "init", cert = cert.RawData, key });
-        }
-        finally { CryptographicOperations.ZeroMemory(key); }
+        StartupTrace.Mark("host-process-created pid="+owned.Id);
+        owned.BeginErrorReadLine();
+        var init=await ExchangeAsync(new { op = "init" }); StartupTrace.Mark("host-init ok="+init.Ok+" backendPid="+init.BackendPid); if(init.Ok&&init.LocalOrigin is not null){big.Dispose();big=new BigMessages(init.LocalOrigin);Direct=false;} return init;
     }
-
     private async Task<Reply> ExchangeAsync(object message)
     {
         var child = owned ?? throw new IOException();
@@ -89,7 +68,19 @@ internal sealed class DesktopSession : IAsyncDisposable
                 var init = await InitializeAsync();
                 if (!init.Ok) { await StopAsync(false); return init; }
             }
-            return await ExchangeAsync(message);
+            var reply=await ExchangeAsync(message);
+            // The owned server can bind before its first resource/service snapshot.
+            // Retry only initial read-only status, never a user mutation; retain the same host.
+            var command=JsonSerializer.SerializeToElement(message);
+            if(!statusReady && command.TryGetProperty("op",out var op)&&op.GetString()=="status")
+            {
+                for(int i=0;i<10 && (!reply.Ok||reply.Snapshot==null);i++){
+                    await Task.Delay(350);
+                    reply=await ExchangeAsync(message);
+                }
+                statusReady=reply.Ok&&reply.Snapshot!=null;
+            }
+            return reply;
         }
         catch
         {
@@ -121,7 +112,7 @@ internal sealed class DesktopSession : IAsyncDisposable
                 }
             }
         }
-        finally { child.Dispose(); owned = null; }
+        finally { child.Dispose(); owned = null; statusReady=false; }
     }
 
     public async ValueTask DisposeAsync()

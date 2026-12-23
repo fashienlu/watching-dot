@@ -1,0 +1,8 @@
+[package]
+name="wd-desktop-host"
+version="0.1.0"
+edition="2024"
+
+[dependencies]
+serde_json="1"
+windows-sys={version="0.61",features=["Win32_Networking_WinHttp"]}

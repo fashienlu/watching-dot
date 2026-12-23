@@ -21,6 +21,8 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
     <EmbeddedResource Include="../frontend/react-console/src/wd-notices.json" LogicalName="wd-notices.json" />
+    <Content Include="../target/release/watching-dot.exe" Link="backend/watching-dot.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../host/target/release/wd-desktop-host.exe" Link="backend/wd-desktop-host.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../brand/watching-dot.ico" Link="watching-dot.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../brand/watching-dot.svg" Link="watching-dot.svg" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

@@ -66,15 +66,36 @@ pub async fn status(State(a):State<Shared>,h:HeaderMap)->Response{
     invoke(&a,"GET","/admin/v1/status".into(),Value::Null,false).await
 }
 fn local_reveal_allowed(ingress_port:u16,peer:SocketAddr,h:&HeaderMap)->bool{
-    if ingress_port!=18446||peer.ip()!=std::net::Ipv4Addr::LOCALHOST{return false}
     let Some(host)=h.get(axum::http::header::HOST).and_then(|v|v.to_str().ok())else{return false};
-    matches!(host,"127.0.0.1:18446"|"localhost:18446")
+    let local=ingress_port==18446 && peer.ip()==std::net::Ipv4Addr::LOCALHOST
+        && matches!(host,"127.0.0.1:18446"|"localhost:18446") && !super::entry::proxy_headers(h);
+    // Only the configured Tailscale owner, forwarded by native Serve on the loopback listener.
+    let owner=matches!(ingress_port,18450|19450) && super::entry::from_serve(h,peer);
+    (local||owner)
         && h.get(axum::http::header::ORIGIN).is_some_and(|v|v.as_bytes()==format!("https://{host}").as_bytes())
         && h.get("sec-fetch-site").is_some_and(|v|v=="same-origin")
+}
+fn request_content_path(op:&str)->Option<&'static str>{
+    match op{
+        "request-content-settings"=>Some("/admin/v1/request-content/settings"),
+        "request-content-configure"=>Some("/admin/v1/request-content/configure"),
+        "request-content-list"=>Some("/admin/v1/request-content/list"),
+        "request-content-detail"=>Some("/admin/v1/request-content/detail"),
+        _=>None
+    }
 }
 pub async fn mutate(a:Shared,peer:SocketAddr,ingress_port:u16,h:HeaderMap,op:String,f:Mutation)->Response{
     if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
     if !same_origin(&h)||!csrf(&h,&f.form_token){return StatusCode::FORBIDDEN.into_response()}
+    if let Some(path)=request_content_path(&op){
+        // Request bodies can contain personal/student information: reuse exactly the verified-owner
+        // ingress policy of key reveal, in addition to the session, same-origin and CSRF checks above.
+        if !local_reveal_allowed(ingress_port,peer,&h){return StatusCode::FORBIDDEN.into_response()}
+        let Some(raw)=f.config.filter(|x|x.len()<=8000)else{return err(StatusCode::BAD_REQUEST)};
+        let Ok(v)=serde_json::from_str::<Value>(&raw)else{return err(StatusCode::BAD_REQUEST)};
+        if !v.is_object(){return err(StatusCode::BAD_REQUEST)}
+        return invoke(&a,"POST",path.into(),v,false).await
+    }
     match op.as_str(){
       "statistics"|"statistics-tips"=>{
         let Some(raw)=f.config.filter(|x|x.len()<=8000)else{return err(StatusCode::BAD_REQUEST)};
@@ -131,18 +152,59 @@ pub async fn mutate(a:Shared,peer:SocketAddr,ingress_port:u16,h:HeaderMap,op:Str
  use super::*;
  #[test]fn secret_reveal_rejects_remote_and_forwarded_origin(){
    let peer:SocketAddr="127.0.0.1:40123".parse().unwrap();
-   let remote:SocketAddr="100.72.32.8:40123".parse().unwrap();
+   let remote:SocketAddr="100.64.240.20:40123".parse().unwrap();
    let mut h=HeaderMap::new();
    h.insert("host","127.0.0.1:18446".parse().unwrap());
    h.insert("origin","https://127.0.0.1:18446".parse().unwrap());
    h.insert("sec-fetch-site","same-origin".parse().unwrap());
    assert!(local_reveal_allowed(18446,peer,&h));
    assert!(!local_reveal_allowed(18446,remote,&h));
+   assert!(!local_reveal_allowed(18446,"192.168.240.21:40123".parse().unwrap(),&h));
+   assert!(!local_reveal_allowed(18446,"10.240.10.22:40123".parse().unwrap(),&h));
+   let mut lan=h.clone();lan.insert("host","192.168.240.23:18446".parse().unwrap());lan.insert("origin","https://192.168.240.23:18446".parse().unwrap());
+   assert!(!local_reveal_allowed(18446,"192.168.240.21:40123".parse().unwrap(),&lan));
    assert!(!local_reveal_allowed(18447,peer,&h));
    h.remove("origin");
    assert!(!local_reveal_allowed(18446,peer,&h));
    h.insert("origin","https://big.example.com:18449".parse().unwrap());
    assert!(!local_reveal_allowed(18446,peer,&h));
+ }
+ #[test]fn secret_reveal_accepts_only_verified_serve_owner(){
+   let root=std::env::temp_dir().join(format!("wd-owner-{}",std::process::id()));
+   std::fs::create_dir_all(root.join("data")).unwrap();
+   std::fs::write(root.join("data/wd-serve-owner.txt"),"qa-owner@example.invalid").unwrap();
+   assert!(super::super::entry::configure_owner(&root,true));
+   let peer:SocketAddr="127.0.0.1:40123".parse().unwrap();
+   let remote:SocketAddr="100.64.240.20:40123".parse().unwrap();
+   let mut h=HeaderMap::new();
+   h.insert("host",super::super::entry::DNS.parse().unwrap());
+   h.insert("origin",format!("https://{}",super::super::entry::DNS).parse().unwrap());
+   h.insert("sec-fetch-site","same-origin".parse().unwrap());
+   h.insert("tailscale-user-login","qa-owner@example.invalid".parse().unwrap());
+   h.insert("x-forwarded-for","100.64.240.24".parse().unwrap());
+   h.insert("x-forwarded-proto","https".parse().unwrap());
+   assert!(local_reveal_allowed(18450,peer,&h));
+   assert!(!local_reveal_allowed(18446,peer,&h));
+   assert!(!local_reveal_allowed(18450,remote,&h));
+   let mut wrong=h.clone();wrong.insert("tailscale-user-login","other@example.invalid".parse().unwrap());
+   assert!(!local_reveal_allowed(18450,peer,&wrong));
+   let mut wrong=h.clone();wrong.insert("x-forwarded-for","10.240.10.22".parse().unwrap());
+   assert!(!local_reveal_allowed(18450,peer,&wrong));
+   let mut wrong=h.clone();wrong.insert("origin","https://evil.invalid".parse().unwrap());
+   assert!(!local_reveal_allowed(18450,peer,&wrong));
+   let mut wrong=h.clone();wrong.remove("tailscale-user-login");
+   assert!(!local_reveal_allowed(18450,peer,&wrong));
+   std::fs::remove_file(root.join("data/wd-serve-owner.txt")).unwrap();
+   std::fs::remove_dir(root.join("data")).unwrap();
+   std::fs::remove_dir(root).unwrap();
+ }
+ #[test]fn request_content_paths_are_fixed(){
+   assert_eq!(request_content_path("request-content-settings"),Some("/admin/v1/request-content/settings"));
+   assert_eq!(request_content_path("request-content-configure"),Some("/admin/v1/request-content/configure"));
+   assert_eq!(request_content_path("request-content-list"),Some("/admin/v1/request-content/list"));
+   assert_eq!(request_content_path("request-content-detail"),Some("/admin/v1/request-content/detail"));
+   assert_eq!(request_content_path("request-content-../keys/reveal"),None);
+   assert_eq!(request_content_path("request-content-detail?other=1"),None);
  }
  #[test]fn ids_are_strict(){
    assert!(key_id("01ae1436-e408-4645-941d-0c9fabae7d99"));

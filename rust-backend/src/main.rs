@@ -1,4 +1,5 @@
 mod native_metrics;
+mod desktop_managed;
 mod desktop_react;
 mod operations;
 mod history;
@@ -176,6 +177,15 @@ async fn asset(State(a):State<Shared>,RoutePath(name):RoutePath<String>)->Respon
         Ok(b)=> ([(header::CONTENT_TYPE,mime),(header::CACHE_CONTROL,if name=="theme-init.js"{"no-cache"}else{"private, max-age=604800, immutable"})],b).into_response(),
         Err(_)=>StatusCode::NOT_FOUND.into_response(),
     }
+}
+async fn release_info(State(a):State<Shared>,h:HeaderMap)->Response{
+    if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
+    let path=a.root.join("data/wd-web-release-v33.5.json");
+    let published=std::fs::metadata(&path).ok().filter(|m|m.len()<=1024)
+        .and_then(|_|std::fs::read_to_string(&path).ok())
+        .and_then(|s|serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v|if v["version"]=="v33.5" {v["publishedAt"].as_str().filter(|s|s.len()==25&&s.ends_with("+08:00")&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'-'|b'T'|b':'|b'+'))).map(str::to_owned)}else{None});
+    ([(header::CACHE_CONTROL,"no-store")],Json(json!({"version":"v33.5","publishedAt":published}))).into_response()
 }
 async fn snapshot(State(a):State<Shared>,h:HeaderMap,messaging:Option<wd_messaging_rust::routes::Adapter>,receiver_control:bool)->Response{
     if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
@@ -364,10 +374,19 @@ fn router_with_receiver_control(a:Shared,ingress:network::Scope,messaging:Option
     let snapshot_messaging=messaging.clone();
     let action_messaging=messaging.clone();
     let router=Router::new()
-        .route("/wd",get(||async{axum::response::Redirect::temporary("/")}))
+        .route("/wd",get({
+            let wd_state=web_react_state.clone();
+            move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap|{
+                let a=wd_state.clone();async move{
+                    if !a.passwordless{return axum::response::Redirect::temporary("/").into_response()}
+                    trusted_access::open_web_react(&a,&h,peer,app_port).await
+                }
+            }
+        }))
+        .route("/wd/",get(||async{axum::response::Redirect::temporary("/wd")}))
         .route("/",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap|{
             let a=home_state.clone(); async move {
-                if a.passwordless {axum::response::Redirect::temporary("/react/").into_response()}
+                if a.passwordless {axum::response::Redirect::temporary("/wd").into_response()}
                 else {home(State(a),h).await}
             }
         })).route("/login",post(login)).route("/logout",post(logout))
@@ -403,7 +422,7 @@ fn router_with_receiver_control(a:Shared,ingress:network::Scope,messaging:Option
         .route("/flutter-preview/",get(flutter_preview::home))
         .route("/flutter-preview/{*name}",get(flutter_preview::asset))
         .route("/console-ui/assets/{name}",get(asset)).route("/api/status",get(move |s:State<Shared>,h:HeaderMap|snapshot(s,h,snapshot_messaging.clone(),receiver_control)))
-        .route("/api/wd/v1/admin/windows-banners",get(notices::get_banners).put(notices::set_banners)).route("/api/services/receiver/notices",get(notices::inbox)).route("/api/history",get(history::history)).route("/api/resources/history",get(history::history_resources)).route("/api/resources/current",get(history::current_resources))
+        .route("/api/release",get(release_info)).route("/api/wd/v1/admin/windows-banners",get(notices::get_banners).put(notices::set_banners)).route("/api/services/receiver/notices",get(notices::inbox)).route("/api/history",get(history::history)).route("/api/resources/history",get(history::history_resources)).route("/api/resources/current",get(history::current_resources))
          .merge(dav_fixture_routes())
         .route("/api/webdav/mounts",get(dav_mounts::list))
         .route("/api/webdav/mounts/{op}",post(dav_mounts::change).layer(DefaultBodyLimit::max(8192)))
@@ -452,7 +471,7 @@ fn router_with_receiver_control(a:Shared,ingress:network::Scope,messaging:Option
             }
         })).merge(messaging.router())
     }else{router};
-    router.layer(DefaultBodyLimit::max(1024)).layer(middleware::from_fn_with_state(ingress,network::protect))
+    router.layer(DefaultBodyLimit::max(1024)).layer(middleware::from_fn_with_state(ingress,desktop_managed::gate)).layer(middleware::from_fn_with_state(ingress,network::protect))
 }
 #[tokio::main]
 async fn main()->Result<(),Box<dyn Error+Send+Sync>>{
@@ -466,6 +485,19 @@ async fn main()->Result<(),Box<dyn Error+Send+Sync>>{
     if flutter_home && !flutter_preview::validate_home(&root).await{return Err("Flutter assets unavailable or invalid".into())}
     if simulated&&auth_override.is_none(){return Err("Fixture mode requires explicit test credentials".into())}
     let production=auth_override.as_deref()==Some(Path::new("--production")); let serve_enabled=entry::configure_owner(&root,production);
+    let managed_mode=std::env::args().skip(5).any(|a|a=="--desktop-managed");
+    // In managed mode reserve real listeners before any data store/metrics/control startup.
+    // Never attach to an occupied listener or mutate its owner's files.
+    let mut reserved=if managed_mode {
+        let ports=if production {[18446,18447,18450]}else{[19446,19447,19450]};
+        let mut listeners=Vec::new();
+        for (i,port) in ports.into_iter().enumerate(){
+            let ip=if production&&i==0{Ipv4Addr::UNSPECIFIED}else{Ipv4Addr::LOCALHOST};
+            let s=std::net::TcpListener::bind(SocketAddr::from((ip,port)))?;
+            s.set_nonblocking(true)?;listeners.push(Some(s));
+        }
+        Some(listeners)
+    }else{None};
     let windows=production||auth_override.as_deref()==Some(Path::new("--windows-operations"));
     if production&&std::fs::read_to_string(root.join("rust-backend/release-approved.txt")).ok().as_deref()!=Some("WD-RUST-PARITY-20261214\n"){return Err("Production gate: release has not passed parity acceptance".into())}
     if windows&&simulated{return Err("Conflicting control modes".into())}
@@ -556,16 +588,22 @@ async fn main()->Result<(),Box<dyn Error+Send+Sync>>{
             })
         }))}else{adapter})
     }else{None};
-    let web = axum_server::bind(addr).acceptor(entry::Entry::new(tls.clone(),scope,a.clone())).serve(router_with_receiver_control(a.clone(),scope,messaging.clone(),receiver_control).into_make_service_with_connect_info::<SocketAddr>());
+    let web_server=if let Some(r)=reserved.as_mut(){axum_server::from_tcp(r[0].take().unwrap())?}else{axum_server::bind(addr)};
+    let web = web_server.acceptor(entry::Entry::new(tls.clone(),scope,a.clone())).serve(router_with_receiver_control(a.clone(),scope,messaging.clone(),receiver_control).into_make_service_with_connect_info::<SocketAddr>());
     let proxy_scope=network::Scope{port:if production{18450}else{19450},private:false};
-    let proxy=async {if serve_enabled {let listener=tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST,proxy_scope.port)).await?;axum::serve(listener,router_with_receiver_control(a.clone(),proxy_scope,messaging.clone(),receiver_control).into_make_service_with_connect_info::<SocketAddr>()).await}else{std::future::pending::<std::io::Result<()>>().await}};
-    if bundled {
-        let local_addr=SocketAddr::from((Ipv4Addr::LOCALHOST,local_scope.port));
-        let local_socket=std::net::TcpListener::bind(local_addr)?;
-        local_socket.set_nonblocking(true)?;
-        let app=axum_server::from_tcp_rustls(local_socket,tls)?.serve(router_with_receiver_control(a.clone(),local_scope,messaging.clone(),receiver_control).into_make_service_with_connect_info::<SocketAddr>());
-        tokio::try_join!(web,app,proxy)?;
-    } else {tokio::try_join!(web,proxy)?;}
+    let reserved_proxy=reserved.as_mut().and_then(|r|r[2].take()); let proxy=async {if serve_enabled {let listener=if let Some(s)=reserved_proxy{tokio::net::TcpListener::from_std(s)?}else{tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST,proxy_scope.port)).await?};axum::serve(listener,router_with_receiver_control(a.clone(),proxy_scope,messaging.clone(),receiver_control).into_make_service_with_connect_info::<SocketAddr>()).await}else{std::future::pending::<std::io::Result<()>>().await}};
+    let managed=desktop_managed::start();
+    let run=async {
+        if bundled {
+            let local_addr=SocketAddr::from((Ipv4Addr::LOCALHOST,local_scope.port));
+            let local_socket=if let Some(s)=reserved.as_mut().and_then(|r|r[1].take()){s}else{std::net::TcpListener::bind(local_addr)?};
+            local_socket.set_nonblocking(true)?;
+            let app=axum_server::from_tcp_rustls(local_socket,tls)?.serve(router_with_receiver_control(a.clone(),local_scope,messaging.clone(),receiver_control).into_make_service_with_connect_info::<SocketAddr>());
+            tokio::try_join!(web,app,proxy)?;
+        } else {tokio::try_join!(web,proxy)?;}
+        Ok::<(),std::io::Error>(())
+    };
+    if let Some(rx)=managed {tokio::select!{r=run=>r?,_=rx=>{}}}else{run.await?}
     Ok(())
 }
 #[cfg(test)]

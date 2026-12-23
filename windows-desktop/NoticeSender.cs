@@ -77,7 +77,7 @@ public sealed partial class MainWindow
                         result.Text="设备回执 · "+state;
                         Controls();
                         body.IsReadOnly=t.kind=="qa" || (t.kind=="live" && runningNotice!=null);
-                    }catch{result.Text="未确认发布。请检查本机预览会话和指定配对，禁止开始主屏操作。";}
+                    }catch{result.Text="未确认发布。请检查Big 会话和指定配对，禁止开始主屏操作。";}
                     finally{busy=false;panel.IsHitTestVisible=true;panel.AllowFocusOnInteraction=true;buttons.IsHitTestVisible=true;}
                 };
             }

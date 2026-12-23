@@ -1,4 +1,4 @@
-use std::{io::{BufReader,Write},net::{SocketAddr,TcpStream},path::Path,sync::Arc,time::Duration,process::{Command,Stdio},os::windows::process::CommandExt};
+use std::{io::{BufReader,Write},net::{SocketAddr,TcpStream},path::Path,sync::Arc,time::Duration};
 use rustls::{ClientConfig,ClientConnection,RootCertStore,StreamOwned,DigitallySignedStruct,SignatureScheme,client::danger::{ServerCertVerifier,ServerCertVerified,HandshakeSignatureValid},pki_types::{CertificateDer,ServerName,UnixTime}};
 use sha2::{Digest,Sha256};
 
@@ -61,14 +61,48 @@ pub async fn protocol(root:&Path,id:&str,port:u16)->Option<bool>{
      "webdav-c"|"webdav-d"=>code==401,"receiver"=>matches!(code,200|401|404),"relay"=>(200..500).contains(&code),_=>false
  })).await.ok().flatten()
 }
-pub async fn notifier(root:&Path)->Option<bool>{
- let pid=std::fs::read_to_string(root.parent()?.join("obs-dual-capture/desktop-notifier.pid")).ok()?.trim().parse::<u32>().ok().filter(|n|*n>0)?;
- tokio::task::spawn_blocking(move||{
-    let system=std::env::var_os("SystemRoot")?;
-    let out=Command::new(std::path::PathBuf::from(system).join("System32/netstat.exe")).creation_flags(0x08000000)
-       .args(["-ano","-p","tcp"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
-    if !out.status.success(){return None}
-    let present=String::from_utf8_lossy(&out.stdout).lines().any(|l|{let v=l.split_whitespace().collect::<Vec<_>>();v.len()==5&&v[0]=="TCP"&&v[2]=="127.0.0.1:28615"&&v[3]=="ESTABLISHED"&&v[4].parse::<u32>().ok()==Some(pid)});
-    Some(present)
- }).await.ok().flatten()
+
+pub async fn notifier_live(root:&Path)->Option<String>{
+ const LIVE:&str=r"LOCAL_PATH_REQUIRED";
+ let name=root.to_str()?;
+ if !name.strip_prefix(r"\\?\").unwrap_or(name).eq_ignore_ascii_case(LIVE){return None}
+ static CACHE:tokio::sync::Mutex<Option<(std::time::Instant,Option<String>)>>=tokio::sync::Mutex::const_new(None);
+ let mut cache=CACHE.lock().await;
+ if let Some((at,value))=cache.as_ref().filter(|(at,_)|at.elapsed()<Duration::from_secs(15)){
+    let _=at;return value.clone()
+ }
+ let current=tokio::task::spawn_blocking(||{
+  use base64::Engine;
+  use std::os::windows::process::CommandExt;
+  use std::io::Read;
+  use std::process::{Command,Stdio};
+  const PS:&str=r"LOCAL_PATH_REQUIRED";
+  let code=include_str!("notifier_read_only.ps1").encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>();
+  let encoded=base64::engine::general_purpose::STANDARD.encode(code);
+  let mut child=Command::new(PS).creation_flags(0x0800_0000)
+   .args(["-NoLogo","-NoProfile","-NonInteractive","-EncodedCommand",&encoded])
+   .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+  let expires=std::time::Instant::now()+Duration::from_secs(5);
+  loop{
+    if let Ok(Some(s))=child.try_wait(){if !s.success(){return None}break}
+    if std::time::Instant::now()>=expires{let _=child.kill();let _=child.wait();return None}
+    std::thread::sleep(Duration::from_millis(45));
+  }
+  let mut text=String::new(); child.stdout.take()?.take(96).read_to_string(&mut text).ok()?;
+  match text.trim(){"held"|"blocked"|"absent"|"connected"|"unverified"|"obs_unavailable"|"disconnected"|"unconfirmed"|"mismatch"=>Some(text.trim().to_owned()),_=>None}
+ }).await.ok().flatten();
+ *cache=Some((std::time::Instant::now(),current.clone()));
+ current
+}
+
+pub fn notifier_state(root:&Path)->Option<String>{
+ let p=root.join("rust-backend/windows-queue/notifier-health.json");
+ use std::os::windows::fs::MetadataExt;
+ let m=std::fs::symlink_metadata(&p).ok()?;
+ if !m.is_file()||m.len()>2048||m.file_attributes()&0x400!=0{return None}
+ let data:serde_json::Value=serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
+ let at=data["at"].as_u64()?;
+ let now=super::now();
+ if at>now||now.saturating_sub(at)>45000{return None}
+ Some(data["state"].as_str()?.to_owned())
 }

@@ -3,42 +3,28 @@ use axum::{Json,extract::{Form,Query,State},http::{HeaderMap,StatusCode,header},
 use base64::{Engine,engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value,json};
-use std::{fs,io::Read,path::{Path,PathBuf},process::{Command,Stdio},os::windows::process::CommandExt,time::{Duration,Instant}};
+use std::{fs,io::Read,path::Path,process::{Command,Stdio},os::windows::process::CommandExt,time::{Duration,Instant}};
 use tokio::sync::Mutex;
+const HELPER:&str=r"LOCAL_PATH_REQUIRED";
+const PWSH:&str=r"LOCAL_PATH_REQUIRED";
+const ADB_DIR:&str=r"LOCAL_PATH_REQUIRED";
 const CAP:u64=4*1024*1024;
 #[derive(Clone,Copy)]enum Cmd{Status,Done,Look,Window,DesktopFolder,ReplayFolder,CameraFolder,ZteFolder,Service(&'static str,&'static str),Launch(&'static str)}
 const APPS:[&str;3]=["Calculator","Compass","Clock"];
 fn app(k:&str)->Option<&'static str>{match k{"Calculator"=>Some("com.miui.calculator"),"Compass"=>Some("com.miui.compass"),"Clock"=>Some("com.android.deskclock"),_=>None}}
-fn absolute_existing(path: PathBuf, is_dir: bool) -> Option<PathBuf> {
- (path.is_absolute() && if is_dir { path.is_dir() } else { path.is_file() }).then_some(path)
-}
-fn configured_path(key: &str, is_dir: bool) -> Option<PathBuf> {
- absolute_existing(PathBuf::from(std::env::var_os(key)?),is_dir)
-}
-fn pwsh_path() -> Option<PathBuf> {
- let base=std::env::var_os("ProgramW6432").or_else(||std::env::var_os("ProgramFiles"))?;
- absolute_existing(PathBuf::from(base).join("PowerShell").join("7").join("pwsh.exe"),false)
-}
-fn adb_search_path() -> Option<std::ffi::OsString> {
- let inherited=std::env::var_os("PATH").unwrap_or_default();
- if std::env::var_os("WATCHING_DOT_ADB_DIR").is_none(){return Some(inherited)}
- let adb=configured_path("WATCHING_DOT_ADB_DIR",true)?;
- std::env::join_paths(std::iter::once(adb).chain(std::env::split_paths(&inherited))).ok()
-}
-pub fn installed()->bool{configured_path("WATCHING_DOT_VSCREEN_HELPER",false).is_some()&&pwsh_path().is_some()}
+pub fn installed()->bool{Path::new(HELPER).is_file()&&Path::new(PWSH).is_file()}
 fn quote(input:&str)->String{format!("'{}'",input.replace('\'',"''"))}
 fn transfer(c:Cmd,frame:bool)->Option<(Value,Option<Vec<u8>>)>{
- let helper=configured_path("WATCHING_DOT_VSCREEN_HELPER",false)?;
- let pwsh=pwsh_path()?;
- let path=adb_search_path()?;
+ if !installed(){return None}
  let cmd=match c{Cmd::Status=>"status".into(),Cmd::Done=>"done".into(),Cmd::Look=>"look".into(),Cmd::Window|Cmd::DesktopFolder|Cmd::ReplayFolder|Cmd::CameraFolder|Cmd::ZteFolder|Cmd::Service(..)=>return None,Cmd::Launch(s)=>format!("launch {s}")};
  let temp=std::env::temp_dir().join(format!("wd-vscreen-{}",hex::encode(rand::random::<[u8;16]>())));
  if frame{fs::create_dir(&temp).ok()?}
  let image=temp.join("frame.bin");
  let result=(||{
-  let script=format!("[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); & {} -Command {}{}",quote(helper.to_str()?),quote(&cmd),if frame{format!(" -ImagePath {}",quote(&image.to_string_lossy()))}else{String::new()});
+  let script=format!("[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); & {} -Command {}{}",quote(HELPER),quote(&cmd),if frame{format!(" -ImagePath {}",quote(&image.to_string_lossy()))}else{String::new()});
   let enc=STANDARD.encode(script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
-  let mut p=Command::new(&pwsh).creation_flags(0x08000000).env("PATH",path).env("ADB_MDNS_AUTO_CONNECT","0")
+  let path=format!("{ADB_DIR};{}",std::env::var("PATH").unwrap_or_default());
+  let mut p=Command::new(PWSH).creation_flags(0x08000000).env("PATH",path).env("ADB_MDNS_AUTO_CONNECT","0")
    .args(["-NoProfile","-NonInteractive","-EncodedCommand",&enc]).stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().ok()?;
   let mut stdout=p.stdout.take()?.take(128*1024+1);
   let reader=std::thread::spawn(move||{let mut b=Vec::new();stdout.read_to_end(&mut b).ok()?;(b.len()<=128*1024).then_some(b)});
@@ -82,7 +68,7 @@ fn broker(root:&Path,c:Cmd,img:bool)->Option<(Value,Option<Vec<u8>>)>{
   if !beat.is_some_and(|ts|now().saturating_sub(ts)<15000){
    let started=Command::new(p).creation_flags(0x08000000).args(["/Run","/TN",if win{"Watching Dot Windows Interactive Bridge"}else{"Watching Dot VScreen Interactive Bridge"}]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().ok()?;
    if !started.success(){
-    let ps=pwsh_path()?;
+    let ps=Path::new(PWSH);
     let name=if win{"Watching Dot Windows Interactive Bridge"}else{"Watching Dot VScreen Interactive Bridge"};
     let pc=format!("$ErrorActionPreference='Stop'; Start-ScheduledTask -TaskName '{name}'");
     if !Command::new(ps).creation_flags(0x08000000).args(["-NoProfile","-NonInteractive","-Command",&pc]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().ok()?.success(){return None}
@@ -161,6 +147,34 @@ impl Virtual {
 #[derive(Deserialize)]pub struct Request{form_token:String,app:Option<String>}
 #[derive(Deserialize)]pub struct Frame{tick:u64,sequence:u64}
 fn session(h:&HeaderMap)->Option<String>{cookie_value(h,"__Host-wd-rust")}
+pub(crate) fn available(a:&Shared)->bool {
+ if !a.scope.private{return installed()}
+ let dir=a.root.join("rust-backend/vscreen-queue");
+ use std::os::windows::fs::MetadataExt;
+ fs::symlink_metadata(dir).is_ok_and(|m|m.is_dir()&&m.file_attributes()&0x400==0)
+}
+pub async fn check(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Request>)->Response{
+ if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
+ if !super::same_origin(&h)||!csrf(&h,&f.form_token){return StatusCode::FORBIDDEN.into_response()}
+ let Ok(_g)=a.virtual_view.operation.try_lock()else{return StatusCode::CONFLICT.into_response()};
+ let Some((s,_))=call(transport_mode(&a),Cmd::Status,false).await else{
+    return Json(json!({"ready":false,"reason":"Big 未收到 Agent-VScreen 响应，请确认 Flip 2 的无线连接及 Agent-VScreen 服务。"})).into_response()
+ };
+ let (ready,reason)=if s["user_stopped"]==true {
+    (false,"虚拟屏已在手机端停止，请先在 Agent-VScreen 中恢复。")
+ } else if s["user_takeover"]==true {
+    (false,"手机端正在接管虚拟屏，请先结束接管。")
+ } else if s["ready"]!=true {
+    (false,"Agent-VScreen 有响应，但手机端报告虚拟屏尚未就绪。")
+ } else if s["owned_by_this_session"]==true&&s["idle"]==true {
+    (true,"Agent-VScreen 可用，虚拟屏空闲。选择应用后点击「开启虚拟屏」。")
+ } else if s["display_id"].is_null() {
+    (true,"Agent-VScreen 可用，尚未开启虚拟屏。选择应用后点击「开启虚拟屏」。")
+ } else {
+    (true,"Agent-VScreen 可用；其他会话中的虚拟屏不会自动接管。")
+ };
+ ([(header::CACHE_CONTROL,"no-store")],Json(json!({"ready":ready,"reason":reason}))).into_response()
+}
 pub async fn start(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Request>)->Response{
  if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
  if !csrf(&h,&f.form_token){return StatusCode::FORBIDDEN.into_response()}
@@ -182,7 +196,11 @@ pub async fn start(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Request>)->Re
      let safe_idle=v["display_id"].as_u64().is_some_and(|id|id>1)&&v["owned_by_this_session"]==true&&v["idle"]==true;
      if v["ready"]!=true||(!v["display_id"].is_null()&&!safe_idle)||v["user_takeover"]==true||v["user_stopped"]==true{eprintln!("VScreen declined active or unavailable display");return None}
      {let u=a.virtual_view.lease.lock().await;if !u.as_ref().is_some_and(|l|l.tick==tick){return None}}
-     let launched=call(transport_mode(&a),Cmd::Launch(pkg),true).await;
+     // Display allocation alone does not prove the selected app started.
+     let (_, bytes)=call(transport_mode(&a),Cmd::Launch(pkg),true).await.or_else(||{
+        eprintln!("VScreen launch or first frame was not confirmed");None
+     })?;
+     let image=bytes.and_then(raster)?;
      let mut found=None;
      for j in 0..4{
       if j>0{tokio::time::sleep(Duration::from_millis(350)).await;}
@@ -193,7 +211,7 @@ pub async fn start(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Request>)->Re
      let pair=found.or_else(||{eprintln!("VScreen did not confirm isolated display ownership after launch");None})?;
      let mut u=a.virtual_view.lease.lock().await;let d=u.as_mut().filter(|d|d.tick==tick)?;
      d.pair=Some(pair);
-     d.image=launched.and_then(|r|r.1).and_then(raster);if d.image.is_some(){d.seq=1;d.updated=now();}
+     d.image=Some(image);d.seq=1;d.updated=now();
      Some(())
    }.await;drop(g);
    if ok.is_none(){a.virtual_view.cleanup(transport_mode(&a),&copy,Some(tick)).await;return}
@@ -247,3 +265,4 @@ pub async fn close(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Request>)->Re
   let v=json!({"ready":true,"display_id":12,"generation":4,"owned_by_this_session":true,"user_takeover":true});assert_eq!(active(&v),None);
  }
 }
+

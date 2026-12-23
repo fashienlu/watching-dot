@@ -1,0 +1,60 @@
+const fs=require('fs'),path=require('path'),net=require('net'),http=require('http'),https=require('https'),assert=require('assert/strict'),cp=require('child_process'),{randomBytes,createHash,scryptSync}=require('crypto'),{DatabaseSync}=require('node:sqlite'),rl=require('readline');
+process.env.WD_FLIP2_TRANSFER_CONTROL='1'; const root=__dirname,d=fs.mkdtempSync(path.join(root,'fixture-')),data=path.join(d,'data'),cert=path.join(d,'ca.pem'),key=path.join(d,'key.pem'),auth=path.join(data,'auth.json'),bin=path.join(root,'target/release/watching-dot.exe'),hostBin=path.join(root,'host/target/release/wd-desktop-host.exe'),owner='fixture@example.invalid',host='wd-example.invalid';
+fs.mkdirSync(path.join(d,'frontend/dist/assets'),{recursive:true});fs.mkdirSync(data);fs.writeFileSync(path.join(d,'frontend/dist/index.html'),'<main data-view="dashboard"><meta name="console-form" content="{{FORM_TOKEN}}"></main>');fs.writeFileSync(path.join(data,'codex-proxy-admin.token'),randomBytes(32).toString('base64url'));const salt=randomBytes(12).toString('hex');fs.writeFileSync(path.join(data,'config.json'),JSON.stringify({services:[{id:'receiver',name:'Synthetic receiver',port:19977}]}));fs.writeFileSync(auth,JSON.stringify({username:'fixture',salt,hash:scryptSync(randomBytes(16).toString('hex'),salt,64,{N:16384,r:8,p:1,maxmem:64*1024*1024}).toString('hex')}));
+const secret=randomBytes(32).toString('hex'),id=randomBytes(16).toString('hex');let db=new DatabaseSync(path.join(data,'wd-message-center.sqlite3'));db.exec('CREATE TABLE wd_devices(id TEXT PRIMARY KEY,digest BLOB NOT NULL UNIQUE,scopes INTEGER NOT NULL,expires INTEGER NOT NULL,revoked INTEGER NOT NULL DEFAULT 0)');db.prepare('INSERT INTO wd_devices VALUES(?,?,?,?,0)').run(id,createHash('sha256').update(secret).digest(),63,Math.floor(Date.now()/1000)+86400);db.close();
+assert.equal(cp.spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',key,'-out',cert,'-subj','/CN=localhost','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1'],{stdio:'ignore',windowsHide:true,timeout:10000}).status,0);
+const cfg=path.join(path.dirname(hostBin),'desktop-backend.json');fs.writeFileSync(cfg,JSON.stringify({exe:bin,root:d,cert,key,auth,mode:'fixture',fixtureOwner:owner}));
+const ca=fs.readFileSync(cert),proxy={Host:host,'X-Forwarded-For':'100.64.240.39','X-Forwarded-Proto':'https','Tailscale-User-Login':owner},sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const req=(p,{port=19450,headers=proxy,body,method=body?'POST':'GET',tls=port!==19450}={})=>new Promise((ok,no)=>{const q=(tls?https:http).request({hostname:'127.0.0.1',port,path:p,headers:{...headers,...(body?{'Content-Length':Buffer.byteLength(body)}:{})},method,agent:false,timeout:5000,...(tls?{ca,servername:'localhost'}:{})},r=>{let chunks=[];r.on('data',c=>chunks.push(c));r.on('end',()=>ok({code:r.statusCode,headers:r.headers,body:Buffer.concat(chunks)}))});q.on('error',no);q.on('timeout',()=>q.destroy());q.end(body)});
+function launch(){const p=cp.spawn(hostBin,['--verify-owned-session'],{stdio:['pipe','pipe','ignore'],windowsHide:true});const line=rl.createInterface({input:p.stdout});let waiters=[],pending=[];line.on('line',l=>{if(waiters.length)waiters.shift()(JSON.parse(l));else pending.push(JSON.parse(l))});const send=msg=>new Promise((ok,no)=>{if(pending.length)return ok(pending.shift());const t=setTimeout(()=>no(Error('host command timeout')),13000);waiters.push(v=>{clearTimeout(t);ok(v)});p.stdin.write(JSON.stringify(msg)+'\n',e=>{if(e){clearTimeout(t);no(e)}})});return {p,send}}
+const openPort=p=>new Promise(ok=>{const s=net.connect(p,'127.0.0.1',()=>{s.end();ok(true)});s.on('error',()=>ok(false))});
+async function closed(){for(let i=0;i<30;i++){if(!(await Promise.all([19446,19447,19450].map(openPort))).some(Boolean))return;await sleep(150)}throw Error('child ports not closed')}
+let first,second,conflict,third,fourth;
+(async()=>{
+ first=launch();let init=await first.send({op:'init'});assert(init.ok&&init.backendPid>0&&init.web);const pid=init.backendPid;
+ const run=(...args)=>{const v=cp.spawnSync(process.execPath,['--use-system-ca',path.join(root,'Receiver-Maintenance.cjs'),...args],{env:{...process.env,WD_RECEIVER_FIXTURE_ROOT:d,NODE_EXTRA_CA_CERTS:cert},encoding:'utf8',windowsHide:true,timeout:130000});if(v.status!==0)throw Error('receiver fixture command failed '+v.stderr);return JSON.parse(v.stdout)};
+ let initial;for(let i=0;i<8;i++){try{initial=run('status');break}catch(e){if(i===7)throw e;await sleep(700)}}assert.equal(initial.paused,false);assert.equal(initial.receiver,'healthy');
+ const lease=path.join(d,'lease-one');fs.mkdirSync(lease);const nonce=randomBytes(16).toString('hex');
+ let rr=run('pause',lease,nonce);assert(rr.verified&&rr.paused&&rr.operation==='done');
+ const pausedSend=await req('/api/wd/v1/device/events',{headers:{...proxy,Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify({id:'paused-retry',kind:'notification',app:'fixture.app',body:'synthetic'})});assert.equal(pausedSend.code,503);
+ rr=run('watchdog',lease,'2147483647',nonce,'false');assert(rr.verified&&!rr.paused);
+ const resumed=await req('/api/wd/v1/device/events',{headers:{...proxy,Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify({id:'paused-retry',kind:'notification',app:'fixture.app',body:'synthetic'})});assert.equal(resumed.code,200);
+ const lease2=path.join(d,'lease-two');fs.mkdirSync(lease2);const nonce2=randomBytes(16).toString('hex');rr=run('pause',lease2,nonce2);assert(rr.verified&&rr.paused);
+ rr=run('restore','false');assert(rr.verified&&!rr.paused);
+ // A subsequent user stop is a different operation timestamp; prior lease must not resume it.
+ await sleep(1200);rr=run('pause');assert(rr.verified&&rr.paused);
+ rr=run('watchdog',lease2,'2147483647',nonce2,'false');assert(rr.manualChangePreserved&&!rr.verified&&rr.paused);
+ const again=run('restore','true');assert(again.verified&&again.paused&&again.operation==='already');
+ rr=run('restore','false');assert(rr.verified&&!rr.paused);
+ console.log(JSON.stringify({receiverStopDone:true,pausedRejectsNew:503,watchdogRestoreInitial:true,sameSyntheticEventRetry:200,laterManualStopPreserved:true,initialStoppedUnchanged:true,originalHealthyRestored:true,production:false}));
+ assert.equal((await req('/wd')).code,200);
+ const local=await req('/wd',{port:19447,headers:{Host:'127.0.0.1:19447'}});assert.equal(local.code,200);const cookie=local.headers['set-cookie'].map(v=>v.split(';')[0]).join('; '),localHeaders={Host:'127.0.0.1:19447',Cookie:cookie};
+ assert.equal((await first.send({op:'web',enabled:false})).web,false);
+ for(const p of ['/','/wd','/react/','/api/status','/api/wd/v1/admin/events','/api/codex-proxy/admin','/api/wd/v1/mobile-console-session'])assert.equal((await req(p)).code,403,p);
+ assert.equal((await req('/wd',{port:19446,headers:{Host:'127.0.0.1:19446'}})).code,403);assert.equal((await req('/wd',{port:19446,headers:{Host:'127.0.0.1:19446'},tls:false})).code,400);
+ assert.equal((await req('/api/status',{port:19447,headers:localHeaders})).code,200);
+ assert.equal((await req('/api/wd/v1/admin/devices',{port:19447,headers:localHeaders})).code,200);
+ const native={...proxy,Authorization:'Bearer '+secret,'Content-Type':'application/json'};
+ assert.equal((await req('/api/wd/v1/device/events?after=0',{headers:proxy})).code,401);
+ const text=await req('/api/wd/v1/device/events',{headers:native,body:JSON.stringify({id:'off-notice',kind:'notification',app:'fixture.app',body:'synthetic'})});assert.equal(text.code,200);
+ const payload=Buffer.from('synthetic attachment bytes'),meta={id:'off-file',name:'fixture.bin',size:payload.length,sha256:createHash('sha256').update(payload).digest('hex')};
+ const upload=await req('/api/wd/v1/device/files',{headers:{...native,'Content-Type':'application/octet-stream','X-WD-File-Meta':Buffer.from(JSON.stringify(meta)).toString('base64url')},body:payload});assert.equal(upload.code,200);
+ const fileId=JSON.parse(upload.body).attachment.file_id;const download=await req('/api/wd/v1/admin/files/'+fileId,{port:19447,headers:localHeaders});assert.equal(download.code,200);assert.deepEqual(download.body,payload);
+ const admin=await req('/api/wd/v1/admin/events?after=0',{port:19447,headers:localHeaders});assert.equal(admin.code,200);assert(JSON.stringify(JSON.parse(admin.body)).includes('off-notice'));
+ // Second host cannot adopt or end first child. Existing listeners stay healthy.
+ conflict=launch();const denied=await conflict.send({op:'init'});assert.equal(denied.ok,false);assert.equal((await req('/api/status',{port:19447,headers:localHeaders})).code,200);
+ assert.equal((await first.send({op:'web',enabled:true})).backendPid,pid);assert.equal((await req('/wd')).code,200);
+ assert.equal((await first.send({op:'exit'})).ok,true);await closed();
+ second=launch();init=await second.send({op:'init'});assert(init.ok&&init.backendPid!==pid);second.p.kill();await closed();
+ third=launch();init=await third.send({op:'init'});assert(init.ok);
+ let st;for(let i=0;i<8;i++){try{st=run('status');break}catch(e){if(i===7)throw e;await sleep(700)}}assert(!st.paused);
+ const lease3=path.join(d,'lease-restart');fs.mkdirSync(lease3);const nonce3=randomBytes(16).toString('hex');assert(run('pause',lease3,nonce3).verified);
+ third.p.kill();await closed();
+ fourth=launch();init=await fourth.send({op:'init'});assert(init.ok);
+ for(let i=0;i<8;i++){try{st=run('status');break}catch(e){if(i===7)throw e;await sleep(700)}}assert(st.paused&&st.receiver==='stopped');
+ fs.writeFileSync(path.join(lease3,'task-ready.json'),JSON.stringify({nonce:nonce3,state:'stopped'}));fs.writeFileSync(path.join(lease3,'task-final.json'),JSON.stringify({nonce:nonce3,state:'rolled-back'}));
+ const recovered=run('watchdog',lease3,'2147483647',nonce3,'false');assert(recovered.verified&&!recovered.paused);assert.equal(run('status').receiver,'healthy');
+ assert.equal((await fourth.send({op:'exit'})).ok,true);await closed();
+ console.log(JSON.stringify({durablePauseSurvivesBackendCrash:true,rollbackLeaseRestoresInitial:true,noProduction:true}));
+ console.log(JSON.stringify({ownedBackend:true,webOnOffOn:true,blockedRemoteWeb:9,localManagement:true,offNativeNotification:200,offNativeAttachmentUpload:200,offNativeAttachmentDownload:200,anonymousNativeDenied:401,conflictDoesNotAdopt:true,normalExitClosesOnlyOwned:true,hostCrashPipeClosesOwned:true,noProduction:true}));
+})().catch(e=>{console.error('TEST FAILED '+e.message);process.exitCode=1}).finally(()=>{for(const x of [first,second,conflict,third,fourth])if(x&&x.p.exitCode===null)x.p.kill();fs.unlinkSync(cfg)});

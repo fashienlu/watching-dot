@@ -5,16 +5,22 @@ use sha2::{Digest,Sha256};
 use std::{collections::HashMap,io::{Read,Write},os::windows::process::CommandExt,path::Path as FsPath,process::{Command,Stdio},time::{Duration,Instant}};
 use tokio::sync::Mutex;
 use super::{Shared,authenticated,cookie_value,csrf,now};
-const ADB:&str=r"C:\WatchingDot\tools\platform-tools\adb.exe";
+const ADB:&str=r"LOCAL_PATH_REQUIRED";
 pub(crate) struct Spec{ key:&'static str, address:&'static str, product:&'static str, pin:&'static str, name:&'static str }
-static PHONE:Spec=Spec{key:"zte",address:"192.0.2.20:35365",product:"ZTE 7552N",pin:"0000000000000000000000000000000000000000000000000000000000000000",name:"中兴监控手机"};
-static FLIP:Spec=Spec{key:"flip",address:"192.0.2.10:5555",product:"Xiaomi MIX Flip 2",pin:"0000000000000000000000000000000000000000000000000000000000000000",name:"MIX Flip 2"};
-static TV:Spec=Spec{key:"tv",address:"192.0.2.30:5555",product:"tc8000_ay30a2",pin:"0000000000000000000000000000000000000000000000000000000000000000",name:"雷鸟电视"};
+static PHONE:Spec=Spec{key:"zte",address:"192.168.240.25:35365",product:"ZTE 7552N",pin:"LOCAL_DEVICE_PIN_REQUIRED",name:"中兴监控手机"};
+static FLIP:Spec=Spec{key:"flip",address:"100.64.240.26:5555",product:"Xiaomi MIX Flip 2",pin:"LOCAL_DEVICE_PIN_REQUIRED",name:"MIX Flip 2"};
+static TV:Spec=Spec{key:"tv",address:"192.168.240.27:5555",product:"tc8000_ay30a2",pin:"LOCAL_DEVICE_PIN_REQUIRED",name:"雷鸟电视"};
 pub(crate) fn spec(key:&str)->Option<&'static Spec>{match key{"zte"=>Some(&PHONE),"tv"=>Some(&TV),"flip"=>Some(&FLIP),_=>None}}
 pub(crate) fn run(s:&Spec,args:Vec<String>,max:usize)->Option<Vec<u8>>{run_input(s,args,max,None,Duration::from_secs(7))}
 pub(crate) fn run_input(s:&Spec,args:Vec<String>,max:usize,input:Option<Vec<u8>>,ttl:Duration)->Option<Vec<u8>>{
+ return adb_at(Some(s.address),args,max,input,ttl);
+}
+fn adb_at(selector:Option<&str>,args:Vec<String>,max:usize,input:Option<Vec<u8>>,ttl:Duration)->Option<Vec<u8>>{
  if !FsPath::new(ADB).is_file(){return None}
- let mut p=Command::new(ADB).creation_flags(0x08000000).args(["-H","127.0.0.1","-P","5037","-s",s.address]).args(args)
+ let mut command=Command::new(ADB);
+ command.creation_flags(0x08000000).args(["-H","127.0.0.1","-P","5037"]);
+ if let Some(s)=selector{command.args(["-s",s]);}
+ let mut p=command.args(args)
   .stdin(if input.is_some(){Stdio::piped()}else{Stdio::null()}).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().ok()?;
  if let Some(b)=input{let mut w=p.stdin.take()?;std::thread::spawn(move||{let _=w.write_all(&b);});}
  let mut out=p.stdout.take()?.take(max as u64+1);
@@ -34,6 +40,42 @@ pub(crate) fn identify(s:&Spec)->Option<String>{
  if p.len()!=3||p[0]!=s.product||hex::encode(Sha256::digest(p[1].as_bytes()))!=s.pin{return None}
  Some(p[2].chars().take(48).collect())
 }
+fn zte_archive_selector(list:&str)->Option<&str>{
+ let mut matches=list.lines().filter_map(|line|{
+  let mut f=line.split_ascii_whitespace();
+  let name=f.next()?;
+  if f.next()?!="device"||!f.any(|col|col=="model:ZTE_7552N"){return None}
+  let mdns=name.strip_prefix("adb-").and_then(|s|s.strip_suffix("._adb-tls-connect._tcp"))
+    .is_some_and(|s|!s.is_empty()&&s.len()<100&&s.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'));
+  (name==PHONE.address||mdns).then_some(name)
+ });
+ let chosen=matches.next()?;
+ if matches.next().is_some(){return None}
+ Some(chosen)
+}
+fn read_zte_local(script:&str,binary:bool,max:usize)->Option<Vec<u8>>{
+ let ttl=Duration::from_secs(7);
+ let list=String::from_utf8(adb_at(None,args(&["devices","-l"]),16384,None,ttl)?).ok()?;
+ let target=zte_archive_selector(&list)?;
+ let id=String::from_utf8(adb_at(Some(target),args(&["shell","getprop ro.product.model; getprop ro.serialno"]),1024,None,ttl)?).ok()?;
+ let mut fields=id.lines().map(str::trim);
+ if fields.next()?!=PHONE.product||hex::encode(Sha256::digest(fields.next()?.as_bytes()))!=PHONE.pin||fields.next().is_some(){return None}
+ adb_at(Some(target),args(&[if binary{"exec-out"}else{"shell"},script]),max,None,ttl)
+}
+pub(crate) fn read_zte_archive(script:&'static str)->Option<Vec<u8>>{
+ read_zte_local(script,false,524288)
+}
+pub(crate) fn read_zte_archive_bytes(script:&str,max:usize)->Option<Vec<u8>>{
+ read_zte_local(script,true,max)
+}
+#[test]
+fn archive_adb_uses_one_connected_registered_candidate(){
+ let one="adb-sample._adb-tls-connect._tcp device model:ZTE_7552N other:x";
+ assert_eq!(zte_archive_selector(one),Some("adb-sample._adb-tls-connect._tcp"));
+ assert_eq!(zte_archive_selector(&format!("{one}\n{one}")),None);
+ assert_eq!(zte_archive_selector("adb-fake._adb-tls-connect._tcp offline model:ZTE_7552N"),None);
+ assert_eq!(zte_archive_selector("wrong:5555 device model:ZTE_7552N"),None);
+}
 #[derive(Clone)]struct Lease{session:String,id:u64,expires:u64,size:Option<(u32,u32)>,seen:u64}
 #[derive(Default)]pub struct DeviceState{leases:Mutex<HashMap<&'static str,Lease>>,tv:Mutex<()>,phone:Mutex<()>,flip:Mutex<()>}
 impl DeviceState{
@@ -42,6 +84,53 @@ impl DeviceState{
  pub async fn flip_primary_active(&self)->bool{self.leases.lock().await.get("flip").is_some_and(|l|l.expires>now())}
 }
 fn fault(code:StatusCode,msg:&str)->Response{(code,Json(json!({"error":msg}))).into_response()}
+// Reconnect only to the allowlisted adb endpoint, without disconnecting an existing session.
+fn adb_link(list:&str,address:&str)->Option<&'static str>{
+ list.lines().find_map(|line|{
+  let mut f=line.split_ascii_whitespace();
+  if f.next()!=Some(address){return None}
+  match f.next()?{"device"=>Some("device"),"unauthorized"=>Some("unauthorized"),"offline"=>Some("offline"),_=>Some("other")}
+ })
+}
+fn reconnect(s:&Spec)->Result<String,&'static str>{
+ use std::net::{SocketAddr,TcpStream};
+ let ttl=Duration::from_secs(3);
+ if !FsPath::new(ADB).is_file(){return Err("Big 上找不到 ADB 工具。")}
+ let _received=adb_at(None,args(&["connect",s.address]),2048,None,ttl);
+ let Some(list)=adb_at(None,args(&["devices","-l"]),16384,None,ttl)else{return Err("Big 上的 ADB 服务没有响应。")};
+ match adb_link(&String::from_utf8_lossy(&list),s.address){
+  Some("device")=>{
+   let property=if s.key=="flip"{"getprop ro.product.marketname; getprop ro.serialno; getprop ro.build.version.release"}else{"getprop ro.product.model; getprop ro.serialno; getprop ro.build.version.release"};
+   let raw=adb_at(Some(s.address),args(&["shell",property]),1024,None,ttl).ok_or("ADB 已建立，但设备未返回身份。")?;
+   let t=String::from_utf8_lossy(&raw);let p=t.lines().map(str::trim).collect::<Vec<_>>();
+   if p.len()!=3||p[0].is_empty()||p[1].is_empty(){return Err("设备返回的身份信息不完整。")}
+   if p[0]!=s.product||hex::encode(Sha256::digest(p[1].as_bytes()))!=s.pin{return Err("连接的设备与已登记设备不符，未继续操作。")}
+   Ok(p[2].chars().take(48).collect())
+  }
+  Some("unauthorized")=>Err("设备没有授权 Big 的 ADB 调试。请在设备上检查调试授权。"),
+  Some("offline")=>Err("ADB 会话已出现，但设备报告离线。"),
+  Some(_)=>Err("设备返回了不支持的 ADB 状态。"),
+  None=>{
+   let addr=s.address.parse::<SocketAddr>().map_err(|_|"设备的调试地址配置无效。")?;
+   match TcpStream::connect_timeout(&addr,Duration::from_millis(1200)){
+    Ok(_)=>Err("调试端口可达，但 ADB 握手未完成。请检查无线调试和配对。"),
+    Err(e)=>match e.kind(){
+     std::io::ErrorKind::ConnectionRefused=>Err("设备拒绝了调试端口连接。无线调试可能没开，或端口已变。"),
+     std::io::ErrorKind::TimedOut=>Err("连接调试端口超时。请检查设备是否在线、网络是否可达。"),
+     _=>Err("Big 无法连到设备的调试地址。请检查设备和网络。")
+    }
+   }
+  }
+ }
+}
+#[cfg(test)]#[test]fn reconnect_target_states_are_exact(){
+ let list="192.168.240.28:5555 device model:other\n192.168.240.27:5555 unauthorized\n100.64.240.26:5555 offline\n192.168.240.25:35365 device model:ZTE_7552N";
+ assert_eq!(adb_link(list,"192.168.240.27:5555"),Some("unauthorized"));
+ assert_eq!(adb_link(list,"100.64.240.26:5555"),Some("offline"));
+ assert_eq!(adb_link(list,"192.168.240.25:35365"),Some("device"));
+ assert_eq!(adb_link(list,"192.168.240.23:5555"),None);
+}
+
 fn cross(h:&HeaderMap)->bool{h.get("sec-fetch-site").is_some_and(|v|v=="cross-site")}
 fn number(s:&str)->Option<f64>{
  if s.len()>8||!s.bytes().all(|b|b.is_ascii_digit()||b==b'.'){return None}
@@ -78,7 +167,7 @@ pub async fn get(State(a):State<Shared>,Path((device,op)):Path<(String,String)>,
  if op=="status"{
   let data=tokio::task::spawn_blocking(move||identify(s)).await.ok().flatten();
   let expires=lease(&a,s,&session).await.map(|x|x.expires).unwrap_or(0);
-  return Json(json!({"online":data.is_some(),"name":s.name,"android":data,"expires":expires,"virtualAvailable":s.key=="flip"&&super::vscreen::installed(),"preview":a.virtual_view.view(&session).await,"primaryExpires":if s.key=="flip"{expires}else{0},"reason":if data.is_some(){""}else{"已登记设备的 ADB 未连接。"}})).into_response()
+  return Json(json!({"online":data.is_some(),"name":s.name,"android":data,"expires":expires,"virtualAvailable":s.key=="flip"&&super::vscreen::available(&a),"preview":a.virtual_view.view(&session).await,"primaryExpires":if s.key=="flip"{expires}else{0},"reason":if data.is_some(){""}else{"已登记设备的 ADB 未连接。"}})).into_response()
  }
  if op!="remote/frame"{return StatusCode::NOT_FOUND.into_response()}
  let Some(l)=lease(&a,s,&session).await else{return fault(StatusCode::FORBIDDEN,"主屏授权已结束。")};
@@ -98,6 +187,12 @@ pub async fn post(State(a):State<Shared>,Path((device,op)):Path<(String,String)>
  let session=cookie_value(&h,"__Host-wd-rust").unwrap_or_default();
  if op=="remote/close"{let mut x=a.devices.leases.lock().await;if x.get(s.key).is_some_and(|l|l.session==session){x.remove(s.key);}return Json(json!({"expires":0})).into_response()}
  let Ok(_busy)=a.devices.lock(s).try_lock()else{return fault(StatusCode::CONFLICT,"该设备正在处理上一项操作。")};
+ if op=="reconnect"{
+   if !super::same_origin(&h){return StatusCode::FORBIDDEN.into_response()}
+   let result=tokio::task::spawn_blocking(move||reconnect(s)).await.unwrap_or(Err("Big 未能完成 ADB 重连。"));
+   let (online,android,reason)=match result{Ok(v)=>(true,Some(v),None),Err(e)=>(false,None,Some(e))};
+   return ([(header::CACHE_CONTROL,"no-store")],Json(json!({"online":online,"android":android,"reason":reason,"virtualAvailable":s.key=="flip"&&super::vscreen::available(&a)}))).into_response()
+ }
  if op=="diagnostics"{
    let id=b.command.as_deref().unwrap_or("");
    let cmd=match id{"version"|"android-version"=>&["getprop","ro.build.version.release"][..],"display"|"display-size"=>&["wm","size"][..],"display-density" if device=="flip"=>&["wm","density"][..],"build" if device=="flip"=>&["getprop","ro.build.version.incremental"][..],"battery" if device=="flip"=>&["dumpsys","battery"][..],"uptime"=>&["uptime"][..],"storage"|"shared-space"=>&["df","-h","/sdcard"][..],"power"=>&["dumpsys","power"][..],_=>return StatusCode::BAD_REQUEST.into_response()};
@@ -141,3 +236,5 @@ pub async fn post(State(a):State<Shared>,Path((device,op)):Path<(String,String)>
  use super::*;
  #[test]fn allowlisted_devices_and_values(){assert!(spec("tv").is_some()&&spec("zte").is_some());assert!(spec("arbitrary").is_none());assert_eq!(number("0.123456"),Some(0.123456));assert_eq!(number("1;id"),None);assert!(input_key(&PHONE,"input").is_none());assert_eq!(input_key(&TV,"input"),Some("TV_INPUT"));assert!(input_key(&TV,";id").is_none());}
 }
+
+#[path="device_shell.rs"] mod shell; pub use shell::post_line;

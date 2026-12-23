@@ -20,19 +20,22 @@ public sealed partial class MainWindow : Window
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
 
-    private readonly DesktopSession session = new();
+    private readonly DesktopSession session;
     private readonly Forms.NotifyIcon icon;
     private readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(5) };
     private readonly DispatcherTimer notice = new() { Interval = TimeSpan.FromSeconds(3) };
-    private readonly bool capture = Environment.GetCommandLineArgs().Contains("--preview-captures");
+    private readonly bool capture = Environment.GetCommandLineArgs().Contains("--verify-desktop");
     private bool exiting, busy, updatingSwitch, loaded, narrow;
-    private string? username, password, lastRows;
+    private string? lastRows;
     private Reply? current;
 
-    public MainWindow()
+    internal MainWindow(DesktopSession ownedSession)
     {
+        session=ownedSession;
+        StartupTrace.Mark("window-constructor");
         InitializeComponent();
         SetupHistory();
+        InitializeTheme();
         var path = Path.Combine(AppContext.BaseDirectory, "watching-dot.ico");
         AppWindow.SetIcon(path);
         var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
@@ -50,17 +53,22 @@ public sealed partial class MainWindow : Window
         menu.Items.Add("退出", null, (_, _) => DispatcherQueue.TryEnqueue(async () => await QuitAsync()));
         icon = new Forms.NotifyIcon
         {
-            Icon = new System.Drawing.Icon(path, 32, 32), Text = "Watching Dot · 预览",
+            Icon = new System.Drawing.Icon(path, 32, 32), Text = "Watching Dot",
             Visible = true, ContextMenuStrip = menu
         };
         icon.DoubleClick += (_, _) => DispatcherQueue.TryEnqueue(Restore);
         AppWindow.Closing += OnClosing;
+        AppWindow.Changed += (window, _) => {
+            if (!exiting && window.IsVisible && window.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+                window.Hide();
+        };
         notice.Tick += (_, _) => { notice.Stop(); Toast.IsOpen = false; };
         poll.Tick += async (_, _) => { if (!busy && !exiting) { if(AppWindow.IsVisible)await ReadAsync(); if(AppWindow.IsVisible||ReceivePopups.IsOn)await RefreshHistoryAsync(); } };
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        StartupTrace.Mark("window-loaded");
         if (loaded) return;
         loaded = true;
         await Task.Yield();
@@ -70,7 +78,7 @@ public sealed partial class MainWindow : Window
         if (capture)
         {
             try { await VerifyAsync(); }
-            catch (Exception error) { File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"capture-failure.txt"),error.GetType().Name + error.StackTrace); Environment.ExitCode = 2; }
+            catch (Exception error) { File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"capture-failure.txt"),error.GetType().Name + ": " + error.Message + error.StackTrace); Environment.ExitCode = 2; }
             finally { await QuitAsync(); }
         }
         else poll.Start();
@@ -86,8 +94,9 @@ public sealed partial class MainWindow : Window
     private void Restore()
     {
         if (exiting) return;
-        AppWindow.Show();
+
         if (AppWindow.Presenter is OverlappedPresenter p && p.State == OverlappedPresenterState.Minimized) p.Restore();
+        AppWindow.Show();
         Activate();
     }
 
@@ -111,7 +120,7 @@ public sealed partial class MainWindow : Window
 
     private async void ConfirmExit(object sender, RoutedEventArgs e)
     {
-        if (await ConfirmAsync("退出 Watching Dot？", "将关闭本次桌面会话和它启动的后台及浏览器入口。", "退出"))
+        if (await ConfirmAsync("退出 Watching Dot？", "仅结束桌面宿主。Big 服务和浏览器继续运行。", "退出"))
             await QuitAsync();
     }
 
@@ -129,6 +138,50 @@ public sealed partial class MainWindow : Window
     private void ShowSettings(object sender, RoutedEventArgs e) => Navigate(true);
     private async void OnRefresh(object sender, RoutedEventArgs e) => await ReadAsync();
 
+    private Button? selectedNav;
+    private bool themeReady;
+    private static string ThemePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"WatchingDot","desktop-theme.txt");
+    private SolidColorBrush Gray(byte value) => new(Windows.UI.Color.FromArgb(255,value,value,value));
+    private void InitializeTheme()
+    {
+        int preference = 0;
+        if (!capture) try { if(File.Exists(ThemePath)) int.TryParse(File.ReadAllText(ThemePath),out preference); } catch { }
+        ThemeChoice.SelectedIndex = capture ? 2 : Math.Clamp(preference,0,2);
+        themeReady = true;
+        Surface.ActualThemeChanged += (_,_) => PaintTheme();
+        ApplyTheme();
+    }
+    private void OnThemeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if(!themeReady) return;
+        ApplyTheme();
+        if(!capture) try {
+            Directory.CreateDirectory(Path.GetDirectoryName(ThemePath)!);
+            File.WriteAllText(ThemePath,ThemeChoice.SelectedIndex.ToString());
+        } catch { }
+    }
+    private void ApplyTheme()
+    {
+        Surface.RequestedTheme = ThemeChoice.SelectedIndex switch {1=>ElementTheme.Light,2=>ElementTheme.Dark,_=>ElementTheme.Default};
+        PaintTheme();
+    }
+    private void PaintTheme()
+    {
+        var dark=Surface.ActualTheme==ElementTheme.Dark;
+        Surface.Background=Gray(dark?(byte)0:(byte)250);
+        if(selectedNav is not null) SelectNav(selectedNav);
+    }
+    private void SelectNav(Button active)
+    {
+        selectedNav=active;
+        var dark=Surface.ActualTheme==ElementTheme.Dark;
+        foreach(var button in new[]{ServicesNav,HistoryNav,SettingsNav}){
+            button.Background = button==active ? Gray(dark?(byte)220:(byte)35) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            if(button==active) button.Foreground=Gray(dark?(byte)15:(byte)255);
+            else button.ClearValue(Control.ForegroundProperty);
+        }
+    }
+
     private void Navigate(bool settings)
     {
         if (narrow) Layout.IsPaneOpen = false;
@@ -139,13 +192,7 @@ public sealed partial class MainWindow : Window
         PageTitle.Text = settings ? "设置" : "服务总览";
         Settings.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
         Overview.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
-        var selected = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 23, 105, 220));
-        var plain = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        ServicesNav.Background = settings ? plain : selected;
-        SettingsNav.Background = settings ? selected : plain;
-        Button active = settings ? SettingsNav : ServicesNav;
-        active.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
-        (settings ? ServicesNav : SettingsNav).ClearValue(Control.ForegroundProperty);
+        SelectNav(settings ? SettingsNav : ServicesNav);
         Body.ChangeView(null, 0, null, true);
         if (new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
         {
@@ -171,8 +218,6 @@ public sealed partial class MainWindow : Window
             if (exiting) return;
             if (!response.Ok || response.Snapshot == null) { Fail(response.Error ?? "后台未确认，请刷新后重试。"); return; }
             current = response;
-            if (!response.Web) { username = password = null; }
-            else if (response.Password != null) { username = response.User; password = response.Password; }
             SetWeb(response.Web, response.Url);
             Render(response.Snapshot);
             if (success != null || !Problem.IsOpen || Problem.Title == "后台连接中断") Problem.IsOpen = false;
@@ -180,7 +225,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception)
         {
-            if (!exiting) Fail("请确认 backend 目录包含配套的预览程序。操作没有自动重发。", true);
+            if (!exiting) Fail("请确认 backend 目录包含配套的桌面宿主。操作没有自动重发。", true);
         }
         finally
         {
@@ -195,7 +240,6 @@ public sealed partial class MainWindow : Window
         if (offline)
         {
             current = null;
-            username = password = null;
             Rows.IsHitTestVisible = false;
             Updated.Text = "状态已过期";
         }
@@ -212,27 +256,16 @@ public sealed partial class MainWindow : Window
         finally { updatingSwitch = false; }
         Endpoint.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         var address = enabled && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == "https"
-                      && uri.IsLoopback && string.IsNullOrEmpty(uri.UserInfo) ? uri : null;
+                      && (uri.AbsoluteUri == "https://wd-example.invalid/wd" || capture && uri.AbsoluteUri=="https://127.0.0.1:19446/wd") ? uri : null;
         Address.NavigateUri = address;
-        Address.Content = address?.AbsoluteUri ?? "本机入口不可用";
-        Fingerprint.Text = enabled ? session.Fingerprint : "";
-        Credentials.IsEnabled = !string.IsNullOrEmpty(password);
+        Address.Content = address?.AbsoluteUri ?? "Big 入口不可用";
     }
 
     private async void OnWebChanged(object sender, RoutedEventArgs e)
     {
         if (updatingSwitch || !loaded || busy || current == null) return;
         var enabled = WebSwitch.IsOn;
-        await RequestAsync(new { op = "web", enabled }, enabled ? "已开启本机控制台" : "已关闭浏览器入口");
-    }
-
-    private async void ShowCredentials(object sender, RoutedEventArgs e)
-    {
-        if (current?.Web != true || password == null || capture) return;
-        var text = new TextBlock { IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap,
-            Text = $"用户名　{username}\n临时口令　{password}\n\n请勿分享，关闭浏览器入口后失效。" };
-        await new ContentDialog { XamlRoot = Surface.XamlRoot, Title = "本机临时登录", Content = text, CloseButtonText = "关闭" }.ShowAsync();
-        text.Text = "";
+        await RequestAsync(new { op = "web", enabled }, enabled ? "Web 控制台已开启" : "Web 控制台已关闭");
     }
 
     private static bool Running(Service s) => s.Status is "running" or "healthy";
@@ -287,7 +320,7 @@ public sealed partial class MainWindow : Window
     private async Task ActAsync(Service service, string operation, string label)
     {
         if (busy || exiting || current == null) return;
-        if (operation != "start" && !await ConfirmAsync($"{label}{service.Name}？", "当前连接可能中断。本次预览只操作合成服务。", label)) return;
+        if (capture || !await ConfirmAsync($"{label}{service.Name}？", "将操作 Big 上的实际服务，当前连接可能中断。", label)) return;
         if (current?.Snapshot?.Controls.Contains(service.Id) != true) { Fail("权限已变化，请刷新。"); return; }
         await RequestAsync(new { op = "action", id = service.Id, action = operation }, "后台已接收" + label + "请求");
     }
@@ -307,17 +340,45 @@ public sealed partial class MainWindow : Window
         notice.Start();
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint="PostMessageW")]
+    private static extern bool PostMessage(IntPtr hwnd, uint msg, nuint wParam, nint lParam);
+
+    private async Task WaitFixtureToggle(bool expected) { for(int i=0;i<100;i++){if(!busy&&current?.Web==expected&&WebSwitch.IsOn==expected)return;await Task.Delay(100);}throw new InvalidOperationException("toggle timeout"); }
+    private async Task VerifyFixtureRoute(int expected) { using var h=BigMessages.LocalTls(new Uri("https://127.0.0.1:19446/"),new System.Net.CookieContainer(),true);using var c=new System.Net.Http.HttpClient(h){Timeout=TimeSpan.FromSeconds(5)};using var r=await c.GetAsync("https://127.0.0.1:19446/wd");if((int)r.StatusCode!=expected)throw new InvalidOperationException("unexpected fixture web status "+(int)r.StatusCode);if(expected==307&&r.Headers.Location?.AbsoluteUri!="https://wd-example.invalid/wd")throw new InvalidOperationException("canonical route mismatch"); }
     private async Task VerifyAsync()
     {
-        if (current?.Snapshot?.Services.Length is not > 0 || current.Web) throw new InvalidDataException();
-        var folder = await StorageFolder.GetFolderFromPathAsync(AppContext.BaseDirectory.TrimEnd('\\'));
+        for(int i=0;i<5 && (current?.Snapshot==null||current.Snapshot.Services.Length==0);i++){await Task.Delay(500);await ReadAsync();}
+        var state = current?.Snapshot ?? throw new InvalidDataException("fixture initialization failed: "+Problem.Message);
+        int pid = session.ProcessId;
+        if (state.Services.Length == 0 || pid == 0) throw new InvalidDataException();
+        Navigate(true);
+        int backendPid=current?.BackendPid??0;
+        bool managedFixture=backendPid>0 && current?.Url=="https://127.0.0.1:19446/wd";
+        if(managedFixture) {
+            if (Address.NavigateUri?.AbsoluteUri!="https://127.0.0.1:19446/wd" || !WebSwitch.IsOn) throw new InvalidOperationException("initial managed web");
+            await VerifyFixtureRoute(307);
+            WebSwitch.IsOn=false;
+            await WaitFixtureToggle(false);
+            await VerifyFixtureRoute(403);
+            if (Address.NavigateUri!=null || current?.BackendPid!=backendPid) throw new InvalidOperationException("off owned state");
+            WebSwitch.IsOn=true;
+            await WaitFixtureToggle(true);
+            await VerifyFixtureRoute(307);
+            WebSwitch.IsOn=false;
+            await WaitFixtureToggle(false);
+            await VerifyFixtureRoute(403);
+        } else {
+            await RequestAsync(new { op="web", enabled=true });
+            if (Address.NavigateUri?.AbsoluteUri != "https://wd-example.invalid/wd") throw new InvalidDataException();
+            await RequestAsync(new { op="web", enabled=false });
+            if (current?.Web != false || Address.NavigateUri != null) throw new InvalidDataException();
+        }
         async Task Save(string name, FrameworkElement? element = null)
         {
             await Task.Delay(600);
             var bitmap = new RenderTargetBitmap();
             var target=element??Surface; await bitmap.RenderAsync(target, (int)(target.ActualWidth * 1.25), (int)(target.ActualHeight * 1.25));
-            var file = await folder.CreateFileAsync(name, CreationCollisionOption.ReplaceExisting);
-            using var stream = await file.OpenAsync(FileAccessMode.ReadWrite);
+            using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
             var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream);
             var pixels = await bitmap.GetPixelsAsync();
             byte[] bytes = new byte[pixels.Length];
@@ -325,31 +386,35 @@ public sealed partial class MainWindow : Window
             encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, (uint)bitmap.PixelWidth,
                  (uint)bitmap.PixelHeight, 96, 96, bytes);
             await encoder.FlushAsync();
+            stream.Seek(0);
+            using var png = stream.AsStreamForRead();
+            using var output = File.Create(Path.Combine(AppContext.BaseDirectory,name));
+            await png.CopyToAsync(output);
         }
-        Surface.RequestedTheme = ElementTheme.Light;
-        Layout.IsPaneOpen = true;
-        await Save("services.png");
-        ShowHistory(this, new RoutedEventArgs());
-        Query.Text = "路线";
-        await Task.Delay(200);
-        if (Events.Items.Count != 1) throw new InvalidDataException();
-        ResetHistory(this, new RoutedEventArgs());
-        await Save("messages.png");
-        await NoticeDialog(panel=>Save("sender.png",panel));
-        Navigate(true);
-        await Save("settings.png");
-        Surface.RequestedTheme = ElementTheme.Dark;
-        Layout.IsPaneOpen = false;
-        await Save("dark.png");
-        int processId = session.ProcessId;
-        await RequestAsync(new { op = "web", enabled = true });
-        if (current?.Web != true || string.IsNullOrEmpty(password) || Address.NavigateUri == null) throw new InvalidDataException();
-        await RequestAsync(new { op = "web", enabled = false });
-        if (current?.Web != false || session.ProcessId != processId) throw new InvalidDataException();
-        AppWindow.Hide();
+        await Save("desktop-settings.png");
+        if(((SolidColorBrush)Surface.Background).Color != Microsoft.UI.Colors.Black) throw new InvalidOperationException("amoled");
+        ThemeChoice.SelectedIndex=1;
+        await Task.Delay(250);
+        if(Surface.ActualTheme!=ElementTheme.Light || ((SolidColorBrush)Surface.Background).Color.R!=250) throw new InvalidOperationException("light");
+        await Save("desktop-settings-light.png");
+        ThemeChoice.SelectedIndex=0;
+        await Task.Delay(250);
+        if(Surface.RequestedTheme!=ElementTheme.Default) throw new InvalidOperationException("system");
+        ThemeChoice.SelectedIndex=2;
+        ((OverlappedPresenter)AppWindow.Presenter).Minimize();
+        await Task.Delay(600);
+        if (AppWindow.IsVisible || !icon.Visible) throw new InvalidOperationException("tray");
+        if(managedFixture){if(System.Diagnostics.Process.GetProcessById(backendPid).HasExited)throw new InvalidOperationException("backend stopped in tray");await VerifyFixtureRoute(403);}
         Restore();
+        await Task.Delay(400);
+        if (!AppWindow.IsVisible || !PostMessage(WinRT.Interop.WindowNative.GetWindowHandle(this), 0x0010, 0, 0)) throw new InvalidOperationException("close");
+        await Task.Delay(400);
+        if (AppWindow.IsVisible || !icon.Visible) throw new InvalidOperationException("hide");
+        if(managedFixture){if(System.Diagnostics.Process.GetProcessById(backendPid).HasExited)throw new InvalidOperationException("backend stopped on hide");await VerifyFixtureRoute(403);}
+        Restore();
+        await Task.Delay(400);
         await ReadAsync();
-        if (current == null || session.ProcessId != processId) throw new InvalidDataException();
-        await Windows.Storage.FileIO.WriteTextAsync(await folder.CreateFileAsync("capture-ok.txt", CreationCollisionOption.ReplaceExisting), "status, web enabled, credentials present, web disabled, restored same backend");
+        if (!AppWindow.IsVisible || session.ProcessId != pid || current?.Snapshot == state || current?.Snapshot == null) throw new InvalidOperationException("restore");
+        File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"desktop-ok.json"),System.Text.Json.JsonSerializer.Serialize(new { pid, services=state.Services.Length, controls=state.Controls.Length, webToggle=true, trayRestore=true, closeToTray=true, backendPid, managedFixture, realRoutes=managedFixture, themes=true }));
     }
 }

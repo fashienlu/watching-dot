@@ -2,6 +2,22 @@
   <Application.Resources>
     <ResourceDictionary>
       <ResourceDictionary.MergedDictionaries><XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls"/></ResourceDictionary.MergedDictionaries>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FF303030"/>
+          <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#FF444444"/>
+          <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FF555555"/>
+          <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FF303030"/>
+          <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FFFFFFFF"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="#FFDDDDDD"/>
+          <SolidColorBrush x:Key="AccentFillColorSecondaryBrush" Color="#FFBBBBBB"/>
+          <SolidColorBrush x:Key="AccentFillColorTertiaryBrush" Color="#FFAAAAAA"/>
+          <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="#FFDDDDDD"/>
+          <SolidColorBrush x:Key="TextOnAccentFillColorPrimaryBrush" Color="#FF101010"/>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
     </ResourceDictionary>
   </Application.Resources>
 </Application>
