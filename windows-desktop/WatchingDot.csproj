@@ -21,6 +21,7 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
     <EmbeddedResource Include="../frontend/react-console/src/wd-notices.json" LogicalName="wd-notices.json" />
+    <EmbeddedResource Include="release-notes.json" LogicalName="wd-release-notes.json" />
     <Content Include="../target/release/watching-dot.exe" Link="backend/watching-dot.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../host/target/release/wd-desktop-host.exe" Link="backend/wd-desktop-host.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../brand/watching-dot.ico" Link="watching-dot.ico" CopyToOutputDirectory="PreserveNewest" />
@@ -33,3 +34,4 @@
     <Copy SourceFiles="@(DesktopResource)" DestinationFolder="$(PublishDir)" />
   </Target>
 </Project>
+

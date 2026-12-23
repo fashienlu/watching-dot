@@ -38,7 +38,7 @@ mod tests {
         let index = std::str::from_utf8(bundle(true,"index.html").unwrap()).unwrap();
         assert!(index.contains(r#"name="console-form" content="{{FORM_TOKEN}}""#));
         assert!(!index.contains(r#"="/assets/"#));
-        let files: Vec<_> = index.split("./assets/").skip(1)
+        let files: Vec<_> = index.split("/react/assets/").skip(1)
             .map(|s| s.split('"').next().unwrap()).collect();
         assert!(files.iter().any(|f| f.ends_with(".js")));
         assert!(files.iter().any(|f| f.ends_with(".css")));

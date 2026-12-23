@@ -180,12 +180,12 @@ async fn asset(State(a):State<Shared>,RoutePath(name):RoutePath<String>)->Respon
 }
 async fn release_info(State(a):State<Shared>,h:HeaderMap)->Response{
     if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
-    let path=a.root.join("data/wd-web-release-v33.6.json");
+    let path=a.root.join("data/wd-web-release-v33.7.json");
     let published=std::fs::metadata(&path).ok().filter(|m|m.len()<=1024)
         .and_then(|_|std::fs::read_to_string(&path).ok())
         .and_then(|s|serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v|if v["version"]=="v33.6" {v["publishedAt"].as_str().filter(|s|s.len()==25&&s.ends_with("+08:00")&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'-'|b'T'|b':'|b'+'))).map(str::to_owned)}else{None});
-    ([(header::CACHE_CONTROL,"no-store")],Json(json!({"version":"v33.6","publishedAt":published}))).into_response()
+        .and_then(|v|if v["version"]=="v33.7" {v["publishedAt"].as_str().filter(|s|s.len()==25&&s.ends_with("+08:00")&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'-'|b'T'|b':'|b'+'))).map(str::to_owned)}else{None});
+    ([(header::CACHE_CONTROL,"no-store")],Json(json!({"version":"v33.7","publishedAt":published}))).into_response()
 }
 async fn snapshot(State(a):State<Shared>,h:HeaderMap,messaging:Option<wd_messaging_rust::routes::Adapter>,receiver_control:bool)->Response{
     if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}

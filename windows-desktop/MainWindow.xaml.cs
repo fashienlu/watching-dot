@@ -35,7 +35,8 @@ public sealed partial class MainWindow : Window
     {
         session=ownedSession;
         StartupTrace.Mark("window-constructor");
-        InitializeComponent();ResourceArea.Children.Add(resources.View);resourcePoll.Tick+=async (_,_)=>await RefreshResourcesAsync();Rows.SizeChanged+=(_,_)=>ReflowServiceCards();
+        InitializeComponent(); Settings.Children.Insert(0,new NativeReleasePanel(()=>session.ResourceReader).View);ResourceArea.Children.Add(resources.View);resourcePoll.Tick+=async (_,_)=>await RefreshResourcesAsync();Rows.SizeChanged+=(_,_)=>ReflowServiceCards();
+        ConfigureTitleBar();
         SetupHistory();
         InitializeTheme();
         var path = Path.Combine(AppContext.BaseDirectory, "watching-dot.ico");
@@ -62,7 +63,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += OnClosing;
         AppWindow.Changed += (window, _) => {
             if (!exiting && window.IsVisible && window.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized })
-                window.Hide();
+                DispatcherQueue.TryEnqueue(() => { if (!exiting && window.IsVisible && window.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }) window.Hide(); });
         };
         notice.Tick += (_, _) => { notice.Stop(); Toast.IsOpen = false; };
         poll.Tick += async (_, _) => { if (!busy && !exiting) { if(AppWindow.IsVisible)await ReadAsync(); if(AppWindow.IsVisible||ReceivePopups.IsOn)await RefreshHistoryAsync(); } };
@@ -167,10 +168,45 @@ public sealed partial class MainWindow : Window
         Surface.RequestedTheme = ThemeChoice.SelectedIndex switch {1=>ElementTheme.Light,2=>ElementTheme.Dark,_=>ElementTheme.Default};
         PaintTheme();
     }
+    private void ConfigureTitleBar()
+    {
+        ExtendsContentIntoTitleBar=true;
+        SetTitleBar(AppTitleBar);
+        AppWindow.TitleBar.PreferredHeightOption=TitleBarHeightOption.Tall;
+        AppTitleBar.Loaded+=(_,_)=>UpdateTitleBarInsets();
+        AppTitleBar.SizeChanged+=(_,_)=>UpdateTitleBarInsets();
+        UpdateTitleBarInsets();
+    }
+    private void UpdateTitleBarInsets()
+    {
+        var scale=Surface.XamlRoot?.RasterizationScale??Math.Max(1.0,GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this))/96.0);
+        var left=AppWindow.TitleBar.LeftInset/scale; if(Math.Abs(TitleLeftInset.Width.Value-left)>0.5)TitleLeftInset.Width=new GridLength(left);
+        var right=AppWindow.TitleBar.RightInset/scale; if(Math.Abs(TitleRightInset.Width.Value-right)>0.5)TitleRightInset.Width=new GridLength(right);
+    }
+    private void PaintTitleBar(bool dark)
+    {
+        var t=AppWindow.TitleBar;
+        var canvas=dark?Microsoft.UI.Colors.Black:Windows.UI.Color.FromArgb(255,250,250,250);
+        var ink=dark?Microsoft.UI.Colors.White:Windows.UI.Color.FromArgb(255,28,28,28);
+        var inactive=dark?Windows.UI.Color.FromArgb(255,160,160,160):Windows.UI.Color.FromArgb(255,100,100,100);
+        t.BackgroundColor=canvas;t.InactiveBackgroundColor=canvas;t.ForegroundColor=ink;t.InactiveForegroundColor=inactive;
+        t.ButtonBackgroundColor=Microsoft.UI.Colors.Transparent;t.ButtonInactiveBackgroundColor=Microsoft.UI.Colors.Transparent;
+        t.ButtonForegroundColor=ink;t.ButtonInactiveForegroundColor=inactive;
+        t.ButtonHoverBackgroundColor=Windows.UI.Color.FromArgb(255,dark?(byte)42:(byte)229,dark?(byte)42:(byte)229,dark?(byte)42:(byte)229);
+        t.ButtonPressedBackgroundColor=Windows.UI.Color.FromArgb(255,dark?(byte)66:(byte)209,dark?(byte)66:(byte)209,dark?(byte)66:(byte)209);
+        t.ButtonHoverForegroundColor=ink;t.ButtonPressedForegroundColor=ink;
+        AppTitleText.Foreground=new SolidColorBrush(ink);
+    }
+    private bool TitleBarMatches(bool dark)
+    {
+        var t=AppWindow.TitleBar;
+        return ExtendsContentIntoTitleBar&&AppTitleBar.ActualHeight>=32&&TitleRightInset.Width.Value>=0&&t.ButtonBackgroundColor==Microsoft.UI.Colors.Transparent&&t.ButtonForegroundColor==(dark?Microsoft.UI.Colors.White:Windows.UI.Color.FromArgb(255,28,28,28))&&t.BackgroundColor==(dark?Microsoft.UI.Colors.Black:Windows.UI.Color.FromArgb(255,250,250,250));
+    }
     private void PaintTheme()
     {
         var dark=Surface.ActualTheme==ElementTheme.Dark;
         Surface.Background=Gray(dark?(byte)0:(byte)250);
+        PaintTitleBar(dark);
         if(selectedNav is not null) SelectNav(selectedNav);
     }
     private void SelectNav(Button active)
@@ -436,9 +472,11 @@ public sealed partial class MainWindow : Window
         Navigate(true);
         await Save("desktop-settings.png");
         if(((SolidColorBrush)Surface.Background).Color != Microsoft.UI.Colors.Black) throw new InvalidOperationException("amoled");
+        if(!TitleBarMatches(true))throw new InvalidOperationException("native dark titlebar");
         ThemeChoice.SelectedIndex=1;
         await Task.Delay(250);
         if(Surface.ActualTheme!=ElementTheme.Light || ((SolidColorBrush)Surface.Background).Color.R!=250) throw new InvalidOperationException("light");
+        if(!TitleBarMatches(false))throw new InvalidOperationException("native light titlebar");
         await Save("desktop-settings-light.png");
         ThemeChoice.SelectedIndex=0;
         await Task.Delay(250);
@@ -458,7 +496,11 @@ public sealed partial class MainWindow : Window
         await Task.Delay(400);
         await ReadAsync();
         if (!AppWindow.IsVisible || session.ProcessId != pid || current?.Snapshot == state || current?.Snapshot == null) throw new InvalidOperationException("restore");
-        File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"desktop-ok.json"),System.Text.Json.JsonSerializer.Serialize(new { pid, services=state.Services.Length, controls=state.Controls.Length, webToggle=true, trayRestore=true, closeToTray=true, backendPid, managedFixture, realRoutes=managedFixture, themes=true, catalogCards=5, nestedParity=true, resourceFixture=managedFixture, responsiveColumns=Rows.ColumnDefinitions.Count }));
+        File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"desktop-ok.json"),System.Text.Json.JsonSerializer.Serialize(new { pid, services=state.Services.Length, controls=state.Controls.Length, webToggle=true, trayRestore=true, closeToTray=true, backendPid, managedFixture, realRoutes=managedFixture, themes=true, nativeTitleBar=true, catalogCards=5, nestedParity=true, resourceFixture=managedFixture, responsiveColumns=Rows.ColumnDefinitions.Count }));
     }
 }
+
+
+
+
 
