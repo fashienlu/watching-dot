@@ -1,0 +1,5 @@
+# WD v33.5 Codex Proxy source checkpoint — 2026-12-23
+
+This independent source checkpoint extends the prior private Codex Proxy checkpoint with the released proxy server source and package metadata. It is not a full Watching Dot release and does not include configuration, request logs, databases, account credentials, key vaults, or binaries.
+
+Request content audit defaults on with seven-day retention (globally/per API key configurable), authenticated private management, AES-GCM encrypted local storage, credential redaction, bounded payload/queue, and retention enforcement. No response content capture. Production release timestamp is 2026-12-23 12:19:15 +08:00. The WD changelog remains on main. Runtime and Web integration, build/test environment, and complete desktop/Android source integration remain separate.
