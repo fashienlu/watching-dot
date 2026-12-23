@@ -52,6 +52,14 @@ impl Client{
  fn action(&mut self,id:&str,op:&str)->Result<()>{
   let snap=self.snapshot()?;
   require(allowed(&snap,id,op),"状态已变化或无权执行，请刷新")?;
+  if id=="obs-camera"&&snap["services"].as_array().is_some_and(|a|a.iter().any(|r|r["id"]==id&&r["mode"]=="zte-native")){
+   let (code,raw)=self.exchange("/api/services/obs-camera/native/status",None)?;
+   let status:V=serde_json::from_slice(&raw).map_err(|_|"invalid native status")?;
+   require(code==200&&native_allowed(&status,op),"native status changed; refresh")?;
+   let (code,raw)=self.exchange("/api/services/obs-camera/native/control",Some(&format!("action={op}&form_token={}",self.token)))?;
+   let receipt:V=serde_json::from_slice(&raw).map_err(|_|"invalid native receipt")?;
+   return require((200..300).contains(&code)&&receipt["accepted"]==true,"native control not accepted; no retry");
+  }
   let (code,data)=self.exchange(&format!("/api/services/{id}/action"),Some(&format!("action={op}&form_token={}",self.token)))?;
   let ticket:V=serde_json::from_slice(&data).map_err(|_|"无有效回执，未重发")?;
   require(code==202&&ticket["id"]==id&&ticket["action"]==op&&ticket["at"].is_number(),"操作未获确认，未重发")
@@ -66,10 +74,13 @@ fn snapshot(d:&V)->Result<V>{
   let id=row["id"].as_str().ok_or("服务编号无效")?;
   require(!id.is_empty()&&id.len()<=80&&id.bytes().all(|c|c.is_ascii_alphanumeric()||b"_-".contains(&c))&&row["name"].is_string()&&row["status"].is_string(),"服务字段无效")?;
   let label=row["label"].as_str().unwrap_or(row["status"].as_str().unwrap());
-  services.push(json!({"id":id,"name":row["name"],"status":row["status"],"label":label,"detail":row["detail"].as_str(),"parentId":row["parentId"]}));
-  if active&&row["controlPending"]!=true&&row["mode"]!="zte-native"&&d["controls"].as_array().is_some_and(|a|a.contains(&row["id"])){controls.push(id)}
+  services.push(json!({"id":id,"name":row["name"],"status":row["status"],"label":label,"detail":row["detail"].as_str(),"parentId":row["parentId"],"mode":row["mode"],"controlPending":row["controlPending"]==true}));
+  if active&&row["controlPending"]!=true&&(if row["mode"]=="zte-native"{id=="obs-camera"}else{d["controls"].as_array().is_some_and(|a|a.contains(&row["id"]))}){controls.push(id)}
  }
  Ok(json!({"at":at,"services":services,"controls":controls}))
+}
+fn native_allowed(v:&V,op:&str)->bool{
+ matches!(op,"start"|"stop"|"restart")&&v["stale"]!=true&&v["online"]==true&&v["capture"].as_str().is_some_and(|x|x!="offline")&&v.get("pending").is_some_and(V::is_null)&&v["enabled"].as_bool()==Some(op!="start")
 }
 fn allowed(s:&V,id:&str,op:&str)->bool{
  if !s["controls"].as_array().is_some_and(|a|a.iter().any(|k|k==id)){return false}
@@ -102,7 +113,7 @@ fn main(){
   if !matches!(input.by_ref().take(4097).read_line(&mut line),Ok(1..=4096)){break}
   let Ok(msg)=serde_json::from_str::<V>(&line) else{break};
   let exit=msg["op"]=="exit";
-  let reply=if exit{json!({"ok":true,"web":web})}else if msg["op"]=="init"{json!({"ok":true,"web":web,"localOrigin":owned.as_ref().map(|o|o.endpoint()),"backendPid":owned.as_ref().map(|o|o.pid())})}
+  let reply=if exit{json!({"ok":true,"web":web})}else if msg["op"]=="init"{json!({"ok":true,"web":web,"localOrigin":owned.as_ref().map(|o|o.endpoint()),"backendPid":owned.as_ref().map(|o|o.pid()),"desktopCapability":owned.as_ref().map(|o|o.owner_cap())})}
   else if let Some(o)=owned.as_mut(){
    let result=(||->Result<V>{
     if msg["op"]=="web"{o.set_web(msg["enabled"].as_bool().ok_or("invalid web state")?)?;web=o.web;}
@@ -140,6 +151,13 @@ mod tests {
  for (key,value) in [("mode",json!("zte-native")),("controlPending",json!(true))]{
  let mut d=data();d["services"][0][key]=value;assert!(!allowed(&snapshot(&d).unwrap(),"demo","stop"));
  }}
+ #[test] fn camera_controls_only_when_fresh_and_known(){
+   let mut d=data();d["services"][0]=json!({"id":"obs-camera","status":"healthy","name":"camera","mode":"zte-native"});d["controls"]=json!([]);
+   let s=snapshot(&d).unwrap();assert!(allowed(&s,"obs-camera","stop"));assert!(!allowed(&s,"obs-camera","start"));assert_eq!(s["services"][0]["mode"],"zte-native");
+   d["services"][0]["controlPending"]=json!(true);assert!(!allowed(&snapshot(&d).unwrap(),"obs-camera","stop"));
+   let mut v=json!({"online":true,"capture":"recording","pending":null,"enabled":true,"stale":false});assert!(native_allowed(&v,"stop"));assert!(native_allowed(&v,"restart"));assert!(!native_allowed(&v,"start"));
+   v["pending"]=json!({"id":"123"});assert!(!native_allowed(&v,"stop"));v["pending"]=V::Null;v["stale"]=json!(true);assert!(!native_allowed(&v,"stop"));v["stale"]=json!(false);v["enabled"]=json!(false);assert!(native_allowed(&v,"start"));
+ }
  #[test] fn malformed(){
  let mut d=data();d["services"][0]["id"]=json!("../secret");assert!(snapshot(&d).is_err());assert!(snapshot(&V::Null).is_err());
  }

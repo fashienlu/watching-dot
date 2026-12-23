@@ -12,19 +12,21 @@ using System.Collections.Generic;
 namespace WatchingDot;
 
 // Fixed authenticated origin. Never forward cookies to another origin or accept a custom trust callback.
-internal sealed class BigMessages : IDisposable
+internal sealed partial class BigMessages : IDisposable
 {
     private readonly CookieContainer jar=new();
     private readonly HttpClient client;
     private readonly Uri Origin;
+    private readonly string? ownerCapability;
     private const string Admin="api/wd/v1/admin/";
     private readonly SemaphoreSlim serial=new(1);
     internal string? Peer {get;private set;}
-    internal BigMessages(string? localOrigin=null){
+    internal BigMessages(string? localOrigin=null,string? desktopCapability=null){
         Origin=localOrigin is null?new("https://wd-example.invalid/"):new Uri(localOrigin.TrimEnd('/' )+"/");
         if(localOrigin is not null && (Origin.Scheme!="https"||Origin.Host!="127.0.0.1"||Origin.Port is not (18447 or 19447)||Origin.AbsolutePath!="/"||Origin.UserInfo.Length!=0))throw new InvalidOperationException("Invalid managed origin");
         HttpMessageHandler handler=localOrigin is null?new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false,UseCookies=true,CookieContainer=jar,CheckCertificateRevocationList=true}:LocalTls(Origin,jar,false);
         client=new HttpClient(handler){BaseAddress=Origin,Timeout=TimeSpan.FromSeconds(12),MaxResponseContentBufferSize=8*1024*1024};
+        if(desktopCapability!=null){if(localOrigin==null||!Regex.IsMatch(desktopCapability,@"\A[A-Za-z0-9_-]{43}\z"))throw new InvalidOperationException("Invalid desktop capability");ownerCapability=desktopCapability;}
     }
     // The privately issued loopback TLS cert has no published CRL. Keep system chain,
     // hostname and time verification, consult cached revocation data, and tolerate only

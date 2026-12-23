@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {callableModels, ingresses, management, protocols, requestRoutes} from './codex-proxy-inventory.ts'
+import {configuredIngresses, callableModels, ingresses, management, protocols, requestRoutes} from './codex-proxy-inventory.ts'
 test('uses only server-advertised literal model IDs',()=>{
  const items=callableModels(['gpt-6.3-astra','quant/test:q4','gpt-6.3-astra','bad\nvalue',' bad ',0])
  assert.deepEqual(items.map(x=>x.id),['gpt-6.3-astra','quant/test:q4'])
@@ -21,3 +21,10 @@ test('every private address preserves the actual path allowlist',()=>{
  assert.equal(management.upstream,'http://127.0.0.1:18452/admin/v1/status')
  assert.ok(!ingresses.some(x=>x.base.includes(':18452')))
 })
+
+test('configured host preserves HTTPS path and HTTP port',()=>{
+ const items=configuredIngresses({'tail-dns.invalid':'host.example','easytier.invalid':'10.240.10.39'})
+ assert.equal(items.find(x=>x.id==='tail-dns')!.base,'https://host.example/codex')
+ assert.equal(items.find(x=>x.id==='easytier')!.base,'http://10.240.10.39:18451')
+})
+

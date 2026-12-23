@@ -102,7 +102,8 @@
         </Grid>
        </Border>
        <TextBlock Text="服务管理" Style="{StaticResource Heading}" Margin="0,12,0,0"/>
-       <StackPanel x:Name="Rows"/>
+       <Grid x:Name="Rows" ColumnSpacing="12" RowSpacing="12" HorizontalAlignment="Stretch"/>
+        <TextBlock Text="资源曲线" Style="{StaticResource Heading}" Margin="0,12,0,0"/><StackPanel x:Name="ResourceArea"/> 
       </StackPanel>
       <StackPanel x:Name="Settings" Visibility="Collapsed" Spacing="14">
        <TextBlock Style="{StaticResource Heading}" Text="外观"/>

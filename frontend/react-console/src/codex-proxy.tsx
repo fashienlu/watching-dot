@@ -1,3 +1,4 @@
+import RequestContentPanel from './request-content-panel'
 import {canRequestKeyReveal,verifiedKeyUrl} from './key-access'
 import MeterPanel from './meter-panel'
 import {consoleFetch} from './console-session.ts'
@@ -37,8 +38,15 @@ function summary(s:Usage){
   {key:'last',label:'最后调用',children:s.lastAt?new Date(s.lastAt).toLocaleString('zh-CN'):'尚无'},
  ]}/>
 }
-type Audit={id:string;keyId:string;at:string;endpoint:string;outcome:string;http?:number;ms:number;firstByteMs?:number;inBytes?:number;outBytes?:number;client?:string;requestedModel?:string;model?:string;runtime?:string;effort?:string;requestedEffort?:string;stream?:boolean;format?:string;toolChoice?:string;tools?:number;items?:number;images?:number;temperature?:number;topP?:number;maxTokens?:number;seed?:number;parallelTools?:boolean;inputTokens?:number;outputTokens?:number;cachedTokens?:number;reasoningTokens?:number}
-function AuditPanel({rows,keys,limit,initialKey,reload}:{rows?:Audit[];keys:ProxyKey[];limit?:number;initialKey?:string;reload:()=>void}){
+type Audit={id:string;keyId:string;at:string;endpoint:string;outcome:string;http?:number;ms:number;firstByteMs?:number;inBytes?:number;outBytes?:number;client?:string;requestedModel?:string;model?:string;runtime?:string;effort?:string;requestedEffort?:string;configuredEffort?:string;executionEffort?:string;effortSource?:string;stream?:boolean;format?:string;toolChoice?:string;tools?:number;items?:number;images?:number;temperature?:number;topP?:number;maxTokens?:number;seed?:number;parallelTools?:boolean;inputTokens?:number;outputTokens?:number;cachedTokens?:number;reasoningTokens?:number}
+export function auditEffortFields(x:Audit):[string,unknown][]{
+ return [
+   ['请求指定档位',x.requestedEffort],['代理配置默认档位',x.configuredEffort],['提交给上游的档位',x.executionEffort],
+   ['档位来源',x.effortSource==='request'?'请求指定':x.effortSource==='model-config'?'模型配置':x.effortSource==='proxy-default'?'代理默认':undefined],
+   ['旧版档位记录（含义不完整）',x.effort],
+ ]
+}
+export function AuditPanel({rows,keys,limit,initialKey,reload}:{rows?:Audit[];keys:ProxyKey[];limit?:number;initialKey?:string;reload:()=>void}){
  const [key,setKey]=useState(initialKey),[route,setRoute]=useState<string>(),[result,setResult]=useState<string>()
  useEffect(()=>setKey(initialKey),[initialKey])
  const label=(id:string)=>id==='legacy'?'旧 Key':keys.find(x=>x.id===id)?.label??'未知 Key'
@@ -49,13 +57,13 @@ function AuditPanel({rows,keys,limit,initialKey,reload}:{rows?:Audit[];keys:Prox
  const fields=(x:Audit):[string,unknown][]=>[
   ['开始时间',locale(x.at)],['Key',label(x.keyId)],['接口','POST '+x.endpoint],['结果',results[x.outcome]],['HTTP 状态',x.http],['客户端类型',x.client],
   ['总耗时 (ms)',x.ms],['首批响应数据 (ms)',x.firstByteMs],['输入正文 (B)',x.inBytes],['输出正文 (B)',x.outBytes],
-  ['请求模型',x.requestedModel],['执行模型',x.model],['代理模式',x.runtime],['请求思考强度',x.requestedEffort],['配置思考强度',x.effort],['流式',x.stream],['输出格式',x.format],
+  ['请求模型',x.requestedModel],['提交给上游的模型',x.model],['代理模式',x.runtime],...auditEffortFields(x),['流式',x.stream],['输出格式',x.format],
   ['工具选择',x.toolChoice],['工具数',x.tools],['消息／输入项数',x.items],['图片数',x.images],['并行工具',x.parallelTools],
   ['请求 Temperature',x.temperature],['请求 Top P',x.topP],['请求最大 Token',x.maxTokens],['请求 Seed',x.seed],
   ['输入 Token',x.inputTokens],['输出 Token',x.outputTokens],['缓存输入 Token',x.cachedTokens],['推理 Token',x.reasoningTokens],
  ]
  return <Space direction="vertical" style={{width:'100%'}}>
- <Typography.Text type="secondary">保留所有 Key 合计最近 {limit??80} 次调用。仅显示代理所见的参数和实报用量，不保存正文、完整链接或密钥本身；请求参数不代表上游一定采用。</Typography.Text>
+ <Typography.Text type="secondary">所有 Key 合计最近 {limit??80} 次调用。此明细统计表仅保存请求参数元数据、代理提交参数及使用量，不保存请求或响应正文。独立的“请求审计”按用户启用的规则另行加密保存请求正文，默认保留 7 天，可关闭或调整期限。请求指定档位、代理配置默认档位和提交给上游的档位分别展示；提交值不代表上游实际采用，历史未记录值不推断。</Typography.Text>
  {rows===undefined&&<Alert type="info" showIcon message="当前代理尚未返回逐次明细。"/>}
  <Flex wrap="wrap" gap={8}>
   <Select allowClear aria-label="筛选 Key" placeholder="全部 Key" style={{minWidth:130}} value={key} onChange={setKey} options={[{value:'legacy',label:'旧 Key'},...keys.map(k=>({value:k.id,label:k.label}))]}/>
@@ -217,6 +225,7 @@ export default function CodexProxyPanel(){
      </Space>
     </List.Item>}/>
    </Space>},
+   {key:'request-content',label:'请求审计',children:<RequestContentPanel api={proxyRequest} keys={status?.keys??[]} allowed={authorized&&localAdmin}/>},
    {key:'usage',label:'用量与额度',children:<MeterPanel api={proxyRequest} keys={status?.keys??[]} models={status?.supportedModels??[]}/>},
    {key:'audit',label:'逐次调用明细',children:<AuditPanel rows={status?.recent} keys={status?.keys??[]} limit={status?.recentLimit} initialKey={auditKey} reload={()=>void refresh()}/>},
    {key:'api',label:'API 类型与参数',children:<>
@@ -224,7 +233,7 @@ export default function CodexProxyPanel(){
       {key:'model',label:'代理默认模型',children:status.config.defaultModel},
       {key:'runtime',label:'运行模式',children:status.config.runtime},
       {key:'effort',label:'可配置思考强度',children:(status.efforts??[]).join('、')},
-      {key:'effortByModel',label:'模型强度配置',children:Object.entries(status.config.effortByModel??{}).map(([m,e])=>m+': '+e).join('；')||'使用代理默认值'},
+      {key:'effortByModel',label:'模型强度配置',children:(status.supportedModels??[]).map(m=>m+': '+(status.config.effortByModel?.[m]??'low')).join('、')||'默认 low'},
     ]}/>}
     <InventoryPanel status={status} stale={!!error&&!!status}/>
     <Tabs items={specs.map(spec=>({...spec,children:<List size="small" dataSource={spec.routes} renderItem={([route,help])=><List.Item><List.Item.Meta title={<Typography.Text code>{route}</Typography.Text>} description={help}/></List.Item>}/> }))}/>

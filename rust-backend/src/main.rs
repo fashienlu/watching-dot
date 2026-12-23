@@ -180,12 +180,12 @@ async fn asset(State(a):State<Shared>,RoutePath(name):RoutePath<String>)->Respon
 }
 async fn release_info(State(a):State<Shared>,h:HeaderMap)->Response{
     if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
-    let path=a.root.join("data/wd-web-release-v33.5.json");
+    let path=a.root.join("data/wd-web-release-v33.6.json");
     let published=std::fs::metadata(&path).ok().filter(|m|m.len()<=1024)
         .and_then(|_|std::fs::read_to_string(&path).ok())
         .and_then(|s|serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v|if v["version"]=="v33.5" {v["publishedAt"].as_str().filter(|s|s.len()==25&&s.ends_with("+08:00")&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'-'|b'T'|b':'|b'+'))).map(str::to_owned)}else{None});
-    ([(header::CACHE_CONTROL,"no-store")],Json(json!({"version":"v33.5","publishedAt":published}))).into_response()
+        .and_then(|v|if v["version"]=="v33.6" {v["publishedAt"].as_str().filter(|s|s.len()==25&&s.ends_with("+08:00")&&s.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'-'|b'T'|b':'|b'+'))).map(str::to_owned)}else{None});
+    ([(header::CACHE_CONTROL,"no-store")],Json(json!({"version":"v33.6","publishedAt":published}))).into_response()
 }
 async fn snapshot(State(a):State<Shared>,h:HeaderMap,messaging:Option<wd_messaging_rust::routes::Adapter>,receiver_control:bool)->Response{
     if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
@@ -250,11 +250,22 @@ fn fixed(id:&str)->Option<u16>{ match id {
     "webdav-c"=>Some(18443),"webdav-d"=>Some(18444),"receiver"=>Some(8443),
     "relay"=>Some(48888),"obs-camera"=>Some(28616),"obs-desktop"=>Some(28615),_=>None,
 }}
+// WD owns this service catalog; independent third-party Windows apps are not service records.
+const OWNED_SERVICE_IDS:[&str;8]=["webdav-c","webdav-d","receiver","relay","obs-camera","obs-desktop","obs-notifier","codex-proxy"];
+fn owned_service_id(id:&str)->bool{OWNED_SERVICE_IDS.contains(&id)}
+fn owned_history_id(id:&str)->bool{owned_service_id(id)||id=="webdav"}
+fn normalize_catalog(mut c:Catalog)->Option<Catalog>{
+    c.services.retain(|s|owned_service_id(&s.id));
+    validate(&c).then_some(c)
+}
+fn read_catalog(root:&Path)->Option<Catalog>{
+    normalize_catalog(read_json::<Catalog>(&root.join("data/config.json")).ok()?)
+}
 fn validate(c:&Catalog)->bool{
     if c.services.len()>100{return false}
     let mut by=HashMap::new();
     for s in &c.services {
-        if !valid_id(&s.id)||s.name.trim().is_empty()||s.name.chars().count()>64||by.insert(&s.id,s).is_some(){return false}
+        if !owned_service_id(&s.id)||!valid_id(&s.id)||s.name.trim().is_empty()||s.name.chars().count()>64||by.insert(&s.id,s).is_some(){return false}
         if fixed(&s.id).is_none()&&!resident::registered(&s.id)&&s.id!="obs-notifier"&&!s.port.is_some_and(|p|p>=1024&&p!=PORT&&p!=18446){return false}
     }
     for s in &c.services {
@@ -344,7 +355,7 @@ fn record_snapshot(root:&Path,state:&Value)->rusqlite::Result<()>{
     if let Some(rows)=state["services"].as_array(){
      for r in rows{
       let (Some(id),Some(status))=(r["id"].as_str(),r["status"].as_str())else{continue};
-      if !valid_id(id){continue}
+      if !owned_history_id(id){continue}
       let mut stmt=txn.prepare_cached("SELECT status FROM history WHERE id=?1 AND status NOT LIKE 'action\\_%' ESCAPE '\\' ORDER BY at DESC,rowid DESC LIMIT 1")?;
       let old=stmt.query_row([id],|r|r.get::<_,String>(0));
       if !old.is_ok_and(|v|v==status){txn.execute("INSERT INTO history(at,id,status) VALUES (?1,?2,?3)",(t,id,status))?;}
@@ -354,7 +365,7 @@ fn record_snapshot(root:&Path,state:&Value)->rusqlite::Result<()>{
     txn.commit()
 }
 async fn collect(root:&Path)->Value{
-    let catalog=read_json::<Catalog>(&root.join("data/config.json")).ok().filter(validate);
+    let catalog=read_catalog(root);
     let metrics=native_metrics::current();
     let (services,error)=match catalog{
         Some(c)=>(futures_util::future::join_all(c.services.iter().map(|s|row(root,s))).await,None),
@@ -882,6 +893,11 @@ mod tests{
         assert_eq!(message_receiver_status(Some(false))["status"],"degraded");
         assert_eq!(message_receiver_status(None)["status"],"unknown");
         assert_eq!(message_receiver_status(Some(true))["id"],"receiver");
+    }
+    #[test]fn self_owned_catalog_rejects_old_registry_without_dropping_owned(){
+       let c:Catalog=serde_json::from_value(json!({"services":[{"id":"receiver","name":"Receiver"},{"id":"ssh","name":"SSH"},{"id":"tailscale","name":"Tailscale"},{"id":"easytier","name":"EasyTier"},{"id":"piulink","name":"PiuLink"},{"id":"unregistered","name":"Other","port":12345}]})).unwrap();assert!(!validate(&c));
+       let clean=normalize_catalog(c).unwrap();assert_eq!(clean.services.len(),1);assert_eq!(clean.services[0].id,"receiver");
+       assert!(owned_history_id("webdav"));assert!(!owned_history_id("ssh"));assert!(!owned_history_id("unregistered"));
     }
     #[test]fn rejects_cyclic_config(){let c:Catalog=serde_json::from_value(json!({"services":[{"id":"one","name":"one","parentId":"two","port":1234},{"id":"two","name":"two","parentId":"one","port":1235}]})).unwrap();assert!(!validate(&c));}
     #[test]fn rejects_wrong_host_and_origin(){let mut h=HeaderMap::new();h.insert(header::HOST,axum::http::HeaderValue::from_static("127.0.0.1:19446"));

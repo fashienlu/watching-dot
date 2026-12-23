@@ -1,7 +1,7 @@
 use std::{collections::HashMap,path::{Path,PathBuf},ptr::null_mut,sync::RwLock,time::Duration};
 use serde_json::{Value,json};
 use windows_sys::Win32::{System::{Performance::*,SystemInformation::{GlobalMemoryStatusEx,MEMORYSTATUSEX}},NetworkManagement::IpHelper::{GetExtendedTcpTable,TCP_TABLE_OWNER_PID_LISTENER,MIB_TCPROW_OWNER_PID}};
-use crate::{now,read_json,validate,Catalog,fixed};
+use crate::{now,read_catalog,fixed};
 static CACHE:RwLock<Option<(u64,Value,String)>>=RwLock::new(None);
 pub fn current()->Value{
     CACHE.read().ok().and_then(|g|g.as_ref().filter(|(t,_,_)|now().abs_diff(*t)<30000).map(|(_,s,_)|s.clone())).unwrap_or_else(||json!({"status":"unavailable"}))
@@ -187,8 +187,8 @@ pub fn start(root:PathBuf){
         let Some(mut c)=Counters::open()else{return};
         loop {
             let mut ports=HashMap::new();
-            if let Some(cat)=read_json::<Catalog>(&root.join("data/config.json")).ok().filter(validate){
-                for s in cat.services{if let Some(p)=fixed(&s.id).or(s.port){ports.insert(p,s.id);}}
+            if let Some(cat)=read_catalog(&root){
+                for s in cat.services{let port=if s.id=="obs-camera"&&super::zte_native::enabled(&root){Some(48961)}else if s.id=="codex-proxy"{Some(super::codex_proxy_admin::BUSINESS_PORT)}else{fixed(&s.id).or(s.port)};if let Some(p)=port{ports.insert(p,s.id);}}
             }
             if let Some((v,series))=c.sample(&ports){
                 let t=now();let raw=series.to_string();

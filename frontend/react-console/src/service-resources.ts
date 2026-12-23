@@ -16,7 +16,7 @@ export function parseCurrent(raw:unknown):Current|undefined{
 export function serviceMetric(current:Current|undefined,metric:Metric,id:string,now=Date.now()){
  if(!current||now-current.at>30000||current.at-now>5000)return undefined
  const {processes}=current
- let keys=id==='webdav'?['webdav-c:main','webdav-d:main']:id==='receiver'?['wd-shared:main']:id==='obs-camera'?['relay:main']:[id+':main']
+ let keys=id==='webdav'?['webdav-c:main','webdav-d:main']:id==='receiver'?['wd-shared:main']:id==='obs-camera'?['relay:main','obs-camera:main']:[id+':main']
  if(id==='obs-desktop')keys=keys.concat(Object.keys(processes).filter(k=>/^obs-desktop:mux[1-4]$/.test(k)))
  const values=keys.map(k=>processes[k]?.[metric])
  if(values.some(v=>v===undefined))return undefined

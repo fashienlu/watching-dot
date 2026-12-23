@@ -1,6 +1,6 @@
 use std::{env,fs,io::{BufRead,BufReader,Write},net::{TcpListener,TcpStream},path::PathBuf,process::{Child,ChildStdin,Command,Stdio},sync::mpsc,time::{Duration,Instant},thread};
 use serde_json::Value;
-pub struct Owned{child:Child,input:Option<ChildStdin>,reader:mpsc::Receiver<String>,pub local_port:u16,pub external_port:u16,pub production:bool,pub web:bool}
+pub struct Owned{child:Child,input:Option<ChildStdin>,reader:mpsc::Receiver<String>,pub local_port:u16,pub external_port:u16,pub production:bool,pub web:bool,owner_cap:String}
 impl Owned {
  pub fn start()->Result<Self,&'static str>{
   let dir=env::current_exe().map_err(|_|"backend config unavailable")?.parent().ok_or("backend config unavailable")?.to_owned();
@@ -20,7 +20,7 @@ impl Owned {
   let input=child.stdin.take().ok_or("backend command pipe unavailable")?;
   let stdout=child.stdout.take().ok_or("backend event pipe unavailable")?;
   let(tx,reader)=mpsc::channel();thread::spawn(move||for line in BufReader::new(stdout).lines().map_while(Result::ok){if line.starts_with("WD_MANAGED ")&&tx.send(line).is_err(){break}});
-  let mut self_=Self{child,input:Some(input),reader,local_port,external_port,production,web:true};
+  let mut self_=Self{child,input:Some(input),reader,local_port,external_port,production,web:true,owner_cap:String::new()};
   let start=Instant::now();
   loop {
    if self_.child.try_wait().map_err(|_|"backend status unavailable")?.is_some(){return Err("backend exited during startup")}
@@ -28,9 +28,12 @@ impl Owned {
    if start.elapsed()>Duration::from_secs(8){return Err("backend startup timeout")}
    thread::sleep(Duration::from_millis(100));
   }
-  self_.set_web(true)?;
+  let owner=self_.reader.recv_timeout(Duration::from_secs(3)).map_err(|_|"backend owner handshake timeout")?;
+  let secret=owner.strip_prefix("WD_MANAGED owner:").filter(|s|s.len()==43&&s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'))).ok_or("backend owner handshake invalid")?;
+  self_.owner_cap=secret.to_owned();self_.set_web(true)?;
   Ok(self_)
  }
+ pub fn owner_cap(&self)->&str{&self.owner_cap}
  pub fn pid(&self)->u32{self.child.id()}
  pub fn endpoint(&self)->String{format!("https://127.0.0.1:{}",self.local_port)}
  pub fn console(&self)->String{if self.production{"https://wd-example.invalid/wd".into()}else{format!("https://127.0.0.1:{}/wd",self.external_port)}}

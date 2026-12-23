@@ -7,9 +7,9 @@ use tokio::sync::Mutex;
 use super::{Shared,authenticated,cookie_value,csrf,now};
 const ADB:&str=r"LOCAL_PATH_REQUIRED";
 pub(crate) struct Spec{ key:&'static str, address:&'static str, product:&'static str, pin:&'static str, name:&'static str }
-static PHONE:Spec=Spec{key:"zte",address:"192.168.240.25:35365",product:"ZTE 7552N",pin:"LOCAL_DEVICE_PIN_REQUIRED",name:"中兴监控手机"};
-static FLIP:Spec=Spec{key:"flip",address:"100.64.240.26:5555",product:"Xiaomi MIX Flip 2",pin:"LOCAL_DEVICE_PIN_REQUIRED",name:"MIX Flip 2"};
-static TV:Spec=Spec{key:"tv",address:"192.168.240.27:5555",product:"tc8000_ay30a2",pin:"LOCAL_DEVICE_PIN_REQUIRED",name:"雷鸟电视"};
+static PHONE:Spec=Spec{key:"zte",address:"192.168.240.26:35365",product:"ZTE 7552N",pin:"LOCAL_DEVICE_PIN_REQUIRED",name:"中兴监控手机"};
+static FLIP:Spec=Spec{key:"flip",address:"100.64.240.27:5555",product:"Xiaomi MIX Flip 2",pin:"LOCAL_DEVICE_PIN_REQUIRED",name:"MIX Flip 2"};
+static TV:Spec=Spec{key:"tv",address:"192.168.240.28:5555",product:"tc8000_ay30a2",pin:"LOCAL_DEVICE_PIN_REQUIRED",name:"雷鸟电视"};
 pub(crate) fn spec(key:&str)->Option<&'static Spec>{match key{"zte"=>Some(&PHONE),"tv"=>Some(&TV),"flip"=>Some(&FLIP),_=>None}}
 pub(crate) fn run(s:&Spec,args:Vec<String>,max:usize)->Option<Vec<u8>>{run_input(s,args,max,None,Duration::from_secs(7))}
 pub(crate) fn run_input(s:&Spec,args:Vec<String>,max:usize,input:Option<Vec<u8>>,ttl:Duration)->Option<Vec<u8>>{
@@ -124,10 +124,10 @@ fn reconnect(s:&Spec)->Result<String,&'static str>{
  }
 }
 #[cfg(test)]#[test]fn reconnect_target_states_are_exact(){
- let list="192.168.240.28:5555 device model:other\n192.168.240.27:5555 unauthorized\n100.64.240.26:5555 offline\n192.168.240.25:35365 device model:ZTE_7552N";
- assert_eq!(adb_link(list,"192.168.240.27:5555"),Some("unauthorized"));
- assert_eq!(adb_link(list,"100.64.240.26:5555"),Some("offline"));
- assert_eq!(adb_link(list,"192.168.240.25:35365"),Some("device"));
+ let list="192.168.240.29:5555 device model:other\n192.168.240.28:5555 unauthorized\n100.64.240.27:5555 offline\n192.168.240.26:35365 device model:ZTE_7552N";
+ assert_eq!(adb_link(list,"192.168.240.28:5555"),Some("unauthorized"));
+ assert_eq!(adb_link(list,"100.64.240.27:5555"),Some("offline"));
+ assert_eq!(adb_link(list,"192.168.240.26:35365"),Some("device"));
  assert_eq!(adb_link(list,"192.168.240.23:5555"),None);
 }
 

@@ -2,7 +2,7 @@ use axum::{extract::{ConnectInfo,Request,State},http::{HeaderMap,HeaderValue,Sta
 use std::net::{IpAddr,Ipv4Addr,SocketAddr};
 use super::CSP;
 #[derive(Clone,Copy)]pub struct Scope{pub port:u16,pub private:bool}
-const HOSTS:[&str;6]=["127.0.0.1","localhost","big","192.168.240.29","192.168.240.32","100.64.240.30"];
+const HOSTS:[&str;6]=["127.0.0.1","localhost","big","192.168.240.30","192.168.240.33","100.64.240.31"];
 impl Scope{
  pub fn host(self,h:&HeaderMap)->bool{
     let mut items=h.get_all(header::HOST).iter();
@@ -57,9 +57,9 @@ pub async fn protect(State(scope):State<Scope>,mut req:Request,next:Next)->Respo
  }
  #[test]fn rejects_public_peers_and_spoofed_host(){
   let s=Scope{port:18446,private:true};
-  for ip in ["127.0.0.1","192.168.240.33","100.64.240.31","100.64.240.34"]{assert!(s.peer(ip.parse().unwrap()),"{ip}")}
-  for ip in ["8.8.8.8","192.168.241.35","10.240.10.22","::ffff:10.240.10.22","10.240.10.36","100.63.1.1","100.128.1.1","::1"]{assert!(!s.peer(ip.parse().unwrap()),"{ip}")}
-  let mut h=HeaderMap::new();h.insert("host","192.168.240.29:18446".parse().unwrap());assert!(s.host(&h));
+  for ip in ["127.0.0.1","192.168.240.34","100.64.240.32","100.64.240.35"]{assert!(s.peer(ip.parse().unwrap()),"{ip}")}
+  for ip in ["8.8.8.8","192.168.241.36","10.240.10.22","::ffff:10.240.10.22","10.240.10.37","100.63.1.1","100.128.1.1","::1"]{assert!(!s.peer(ip.parse().unwrap()),"{ip}")}
+  let mut h=HeaderMap::new();h.insert("host","192.168.240.30:18446".parse().unwrap());assert!(s.host(&h));
   h.append("host","localhost:18446".parse().unwrap());assert!(!s.host(&h));
  }
 }

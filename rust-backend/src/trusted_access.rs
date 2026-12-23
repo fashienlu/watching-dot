@@ -78,10 +78,10 @@ mod tests{
     use super::*;
     #[test]fn self_alias_refuses_other_sources_and_wrong_authority(){
         assert!(self_browser("127.0.0.1".parse().unwrap(),"127.0.0.1:18446"));
-        assert!(!self_browser("127.0.0.1".parse().unwrap(),"192.168.240.29:18446"));
-        assert!(!self_browser("192.168.240.37".parse().unwrap(),"192.168.240.29:18446"));
-        assert!(!self_browser("10.240.10.22".parse().unwrap(),"10.240.10.38:18446"));
-        assert!(!self_browser("100.64.240.26".parse().unwrap(),"100.64.240.30:18446"));
+        assert!(!self_browser("127.0.0.1".parse().unwrap(),"192.168.240.30:18446"));
+        assert!(!self_browser("192.168.240.38".parse().unwrap(),"192.168.240.30:18446"));
+        assert!(!self_browser("10.240.10.22".parse().unwrap(),"10.240.10.39:18446"));
+        assert!(!self_browser("100.64.240.27".parse().unwrap(),"100.64.240.31:18446"));
     }
 
 }

@@ -33,6 +33,7 @@ export function configuredIngresses(hosts: Record<string,string|undefined>) {
   const url = new URL(item.base)
   const host = hosts[url.hostname]
   if(host && /^[a-zA-Z0-9.-]+$/.test(host)) url.hostname = host
-  return {...item,base:url.origin}
+  return {...item,base:url.origin+url.pathname.replace(/\/$/,'')}
  })
 }
+

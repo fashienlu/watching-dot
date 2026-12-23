@@ -90,7 +90,7 @@ mod tests {
     #[test]
     fn only_safe_entry_links() {
         let scope=Scope{private:true,port:18446};
-        for ip in ["127.0.0.1","192.168.240.29","100.64.240.30"] {
+        for ip in ["127.0.0.1","192.168.240.30","100.64.240.31"] {
             for path in ["/","/wd","/wd/"] {
                 let req=format!("GET {path} HTTP/1.1\r\nHost: {ip}:18446\r\n\r\n");
                 assert_eq!(location(scope,req.as_bytes()),Some(format!("https://{ip}:18446/wd")));
@@ -108,9 +108,9 @@ mod tests {
         let mut h=HeaderMap::new();
         h.insert("host",DNS.parse().unwrap());
         h.insert("tailscale-user-login","qa@example.invalid".parse().unwrap());
-        h.insert("x-forwarded-for","100.64.240.31".parse().unwrap());
+        h.insert("x-forwarded-for","100.64.240.32".parse().unwrap());
         h.insert("x-forwarded-proto","https".parse().unwrap());
-        assert!(!from_serve(&h,"100.64.240.31:3333".parse().unwrap()));
+        assert!(!from_serve(&h,"100.64.240.32:3333".parse().unwrap()));
         h.append("host",DNS.parse().unwrap());
         assert!(!serve_host(&h));
     }

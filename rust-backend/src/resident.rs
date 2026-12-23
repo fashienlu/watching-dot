@@ -1,27 +1,15 @@
-//! Read-only checks for explicitly registered resident services.
-use std::{io::{Read,Write},net::{SocketAddr,TcpStream},os::windows::process::CommandExt,path::PathBuf,process::Command,time::Duration};
-pub fn registered(id:&str)->bool{
-    matches!(id,"codex-proxy"|"ssh"|"tailscale"|"easytier"|"piulink")
-}
+//! Read-only health check for the self-written Codex Proxy. No external Windows service inventory.
+use std::{io::{Read,Write},net::{SocketAddr,TcpStream},time::Duration};
+pub fn registered(id:&str)->bool{id=="codex-proxy"}
 pub async fn check(id:&str)->Option<(&'static str,&'static str,&'static str)>{
-    let name=match id{
-       "sshd"|"ssh"=>Some("sshd"),"tailscale"=>Some("Tailscale"),
-       "easytier"=>Some("easytier-gui"),"piulink"=>Some("PiuLinkRustStream"),
-       "codex-proxy"=>None,_=>return None
-    };
-    let test=tokio::task::spawn_blocking(move||{
-      if let Some(service)=name{return scm(service)}
-      codex_socket(crate::codex_proxy_admin::BUSINESS_PORT)
-    });
+    if !registered(id){return None}
+    let test=tokio::task::spawn_blocking(move||codex_socket(crate::codex_proxy_admin::BUSINESS_PORT));
     let state=tokio::time::timeout(Duration::from_secs(2),test).await.ok().and_then(|r|r.ok()).flatten();
-    Some(match (name,state){
-      (None,Some(4))=>("healthy","健康检查正常","本机 /health 返回 200；不调用模型。"),
-      (None,Some(1))=>("offline","端口未响应","本机代理未连通。"),
-      (None,Some(5))=>("degraded","健康检查异常","本机 HTTP 健康检查未返回 200。"),
-      (Some(_),Some(4))=>("healthy","后台服务运行中","由 Windows 服务管理器确认；不代表远端已连通。"),
-      (Some(_),Some(1))=>("offline","后台服务未运行","由 Windows 服务管理器确认。"),
-      (Some(_),Some(2|3|5|6|7))=>("degraded","服务处于过渡或暂停状态","不判为完全正常。"),
-      _=>("unknown","状态未确认","本机诊断暂不可用。")
+    Some(match state{
+      Some(4)=>("healthy","本机代理正常","原生 /health 返回 200，未调用模型。"),
+      Some(1)=>("offline","端口未响应","本机代理未连通。"),
+      Some(5)=>("degraded","代理响应异常","本机 HTTP 健康响应未返回 200。"),
+      _=>("unknown","状态未确认","只读健康数据暂不可用。")
     })
 }
 fn codex_socket(port:u16)->Option<u8>{
@@ -46,24 +34,7 @@ pub(crate) async fn fixture_codex_check(port:u16)->Option<&'static str>{
         _=>None,
     }
 }
-fn parse_state(lines:&str)->Option<u8>{
-    lines.lines().find_map(|line|{
-        let (label,value)=line.split_once(':')?;
-        if !matches!(label.trim(),"STATE"|"状态"){return None}
-        value.split_whitespace().next()?.parse::<u8>().ok().filter(|n|(1..=7).contains(n))
-    })
-}
-fn scm(name:&str)->Option<u8>{
-    let path=PathBuf::from(std::env::var_os("SystemRoot")?).join("System32/sc.exe");
-    let out=Command::new(path).args(["query",name]).creation_flags(0x08000000).output().ok()?;
-    if !out.status.success(){return None}
-    parse_state(&String::from_utf8_lossy(&out.stdout))
-}
 #[cfg(test)]mod tests{
  use super::*;
- #[test]fn finite_services(){
-    assert!(registered("codex-proxy")); assert!(!registered("unconfigured"));
-    assert_eq!(parse_state("SERVICE_NAME: sshd\n STATE : 4 RUNNING"),Some(4));
-    assert_eq!(parse_state(" PID: 4"),None);
- }
+ #[test]fn only_owned_proxy_is_registered(){assert!(registered("codex-proxy"));for id in ["ssh","sshd","tailscale","easytier","piulink","qlink","unconfigured"]{assert!(!registered(id));}}
 }

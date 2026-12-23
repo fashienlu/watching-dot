@@ -90,7 +90,7 @@ pub async fn mutate(a:Shared,peer:SocketAddr,ingress_port:u16,h:HeaderMap,op:Str
     if let Some(path)=request_content_path(&op){
         // Request bodies can contain personal/student information: reuse exactly the verified-owner
         // ingress policy of key reveal, in addition to the session, same-origin and CSRF checks above.
-        if !local_reveal_allowed(ingress_port,peer,&h){return StatusCode::FORBIDDEN.into_response()}
+        if !local_reveal_allowed(ingress_port,peer,&h)&&!super::desktop_managed::owner_allowed(ingress_port,peer,&h){return StatusCode::FORBIDDEN.into_response()}
         let Some(raw)=f.config.filter(|x|x.len()<=8000)else{return err(StatusCode::BAD_REQUEST)};
         let Ok(v)=serde_json::from_str::<Value>(&raw)else{return err(StatusCode::BAD_REQUEST)};
         if !v.is_object(){return err(StatusCode::BAD_REQUEST)}
@@ -115,11 +115,12 @@ pub async fn mutate(a:Shared,peer:SocketAddr,ingress_port:u16,h:HeaderMap,op:Str
         invoke(&a,"PUT","/admin/v1/config".into(),v,false).await
       },
       "create-key"=>{
+        if !local_reveal_allowed(ingress_port,peer,&h)&&!super::desktop_managed::owner_allowed(ingress_port,peer,&h){return StatusCode::FORBIDDEN.into_response()}
         let Some(label)=f.label.map(|s|s.trim().to_owned()).filter(|s|!s.is_empty()&&s.chars().count()<=64&&!s.chars().any(char::is_control))else{return err(StatusCode::BAD_REQUEST)};
         invoke(&a,"POST","/admin/v1/keys".into(),json!({ "label":label }),true).await
       },
       "reveal-key"=>{
-        if !local_reveal_allowed(ingress_port,peer,&h){return StatusCode::FORBIDDEN.into_response()}
+        if !local_reveal_allowed(ingress_port,peer,&h)&&!super::desktop_managed::owner_allowed(ingress_port,peer,&h){return StatusCode::FORBIDDEN.into_response()}
         let Some(id)=f.id.filter(|x|x=="legacy-default"||key_id(x))else{return err(StatusCode::BAD_REQUEST)};
         invoke(&a,"POST","/admin/v1/keys/reveal".into(),json!({ "id":id }),true).await
       },

@@ -1,4 +1,4 @@
-use super::{App,Shared,Catalog,authenticated,now,read_json,valid_id,validate};
+use super::{App,Shared,authenticated,now,read_catalog,valid_id,owned_history_id,OWNED_SERVICE_IDS};
 use axum::{Json,extract::{Query,State},http::{HeaderMap,StatusCode},response::{IntoResponse,Response}};
 use rusqlite::{Connection, OpenFlags,OptionalExtension,params};
 use serde::Deserialize;
@@ -33,12 +33,14 @@ fn rows(a:&App,s:History)->Result<Value,StatusCode>{
     let to=date(s.to.as_deref()).map_err(|_|StatusCode::BAD_REQUEST)?;
     if from.zip(to).is_some_and(|(a,b)|a>b)
         ||s.id.as_deref().is_some_and(|id|!valid_id(id))||s.kind.as_deref().is_some_and(|v|name(v).is_none()){return Err(StatusCode::BAD_REQUEST)}
+    if s.id.as_deref().is_some_and(|id| !owned_history_id(id)){return Err(StatusCode::BAD_REQUEST)}
     let page=bounded(s.page.as_deref(),1,100000);
     let size=bounded(s.size.as_deref(),20,100);
     let paged=s.paged.as_deref()==Some("1");
     let from=from.unwrap_or(start).max(start);
     let to=to.unwrap_or(n).min(n);
-    let where_clause=" WHERE at>=?1 AND at<=?2 AND (?3 IS NULL OR id=?3) AND (?4 IS NULL OR status=?4)";
+    let owned_sql=OWNED_SERVICE_IDS.iter().copied().chain(std::iter::once("webdav")).map(|id|format!("'{id}'")).collect::<Vec<_>>().join(",");
+    let where_clause=format!(" WHERE at>=?1 AND at<=?2 AND id IN ({owned_sql}) AND (?3 IS NULL OR id=?3) AND (?4 IS NULL OR status=?4)");
     let total: u64= if paged{conn.query_row(&format!("SELECT count(*) FROM history{where_clause}"),
         params![from,to,s.id,s.kind],|r|r.get(0)).map_err(|_|StatusCode::SERVICE_UNAVAILABLE)?}else{0};
     let mut q=conn.prepare(&format!("SELECT at,id,status FROM history{where_clause} ORDER BY at DESC,rowid DESC LIMIT ?5 OFFSET ?6"))
@@ -58,12 +60,12 @@ fn series(a:&App,s:Series)->Result<Value,StatusCode>{
     if s.after.as_ref().is_some_and(|x|x.len()!=13){return Err(StatusCode::BAD_REQUEST)}
     let last=date(s.after.as_deref()).map_err(|_|StatusCode::BAD_REQUEST)?.unwrap_or(0);
     let start=now().saturating_sub(minutes*60000);
-    let catalog=read_json::<Catalog>(&a.root.join("data/config.json")).ok().filter(validate).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let catalog=read_catalog(&a.root).ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
     let mut labels=serde_json::Map::new();
     labels.insert("system:main".into(),json!("Big · 系统"));
     for svc in catalog.services{
         let obs=matches!(svc.id.as_str(),"obs-camera"|"obs-desktop");
-        labels.insert(format!("{}:main",svc.id),json!(if obs{format!("{} · OBS",svc.name)}else{svc.name.clone()}));
+        labels.insert(format!("{}:main",svc.id),json!(if svc.id=="obs-camera" && super::zte_native::enabled(&a.root){format!("{} · 网关",svc.name)}else if obs{format!("{} · OBS",svc.name)}else{svc.name.clone()}));
         if obs{for i in 1..=4{
             labels.insert(format!("{}:mux{i}",svc.id),json!(if i==1{format!("{} · 写盘",svc.name)}else{format!("{} · 写盘 {i}",svc.name)}));
         }}

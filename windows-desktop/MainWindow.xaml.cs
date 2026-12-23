@@ -23,6 +23,8 @@ public sealed partial class MainWindow : Window
     private readonly DesktopSession session;
     private readonly Forms.NotifyIcon icon;
     private readonly DispatcherTimer poll = new() { Interval = TimeSpan.FromSeconds(5) };
+    private readonly NativeResourcePanel resources=new(); private NativeProxyPanel? proxyPanel; private NativeDavPanel? davPanel;
+    private readonly DispatcherTimer resourcePoll=new(){Interval=TimeSpan.FromSeconds(10)};
     private readonly DispatcherTimer notice = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly bool capture = Environment.GetCommandLineArgs().Contains("--verify-desktop");
     private bool exiting, busy, updatingSwitch, loaded, narrow;
@@ -33,7 +35,7 @@ public sealed partial class MainWindow : Window
     {
         session=ownedSession;
         StartupTrace.Mark("window-constructor");
-        InitializeComponent();
+        InitializeComponent();ResourceArea.Children.Add(resources.View);resourcePoll.Tick+=async (_,_)=>await RefreshResourcesAsync();Rows.SizeChanged+=(_,_)=>ReflowServiceCards();
         SetupHistory();
         InitializeTheme();
         var path = Path.Combine(AppContext.BaseDirectory, "watching-dot.ico");
@@ -81,14 +83,14 @@ public sealed partial class MainWindow : Window
             catch (Exception error) { File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"capture-failure.txt"),error.GetType().Name + ": " + error.Message + error.StackTrace); Environment.ExitCode = 2; }
             finally { await QuitAsync(); }
         }
-        else poll.Start();
+        else {poll.Start();resourcePoll.Start();await RefreshResourcesAsync();}
     }
 
     private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (exiting) return;
         args.Cancel = true;
-        sender.Hide();
+        resources.Suspend();sender.Hide();
     }
 
     private void Restore()
@@ -104,7 +106,7 @@ public sealed partial class MainWindow : Window
     {
         if (exiting) return;
         exiting = true;
-        poll.Stop();
+        poll.Stop();resourcePoll.Stop();resources.Dispose();
         notice.Stop();
         Surface.IsHitTestVisible = false;
         try { await session.DisposeAsync(); }
@@ -191,7 +193,7 @@ public sealed partial class MainWindow : Window
         HistoryNav.ClearValue(Control.ForegroundProperty);
         PageTitle.Text = settings ? "设置" : "服务总览";
         Settings.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
-        Overview.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
+        Overview.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;resources.HistoryVisible(!settings);
         SelectNav(settings ? SettingsNav : ServicesNav);
         Body.ChangeView(null, 0, null, true);
         if (new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
@@ -205,6 +207,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async Task RefreshResourcesAsync(){ if(exiting||capture)return;var visible=AppWindow.IsVisible&&Body.Visibility==Visibility.Visible&&Overview.Visibility==Visibility.Visible;if(!visible){resources.Suspend();return;}if(session.ResourceReader is BigMessages reader)await resources.TickAsync(reader,true); }
     private Task ReadAsync() => RequestAsync(new { op = "status" });
 
     private async Task RequestAsync(object command, string? success = null)
@@ -268,60 +271,83 @@ public sealed partial class MainWindow : Window
         await RequestAsync(new { op = "web", enabled }, enabled ? "Web 控制台已开启" : "Web 控制台已关闭");
     }
 
-    private static bool Running(Service s) => s.Status is "running" or "healthy";
-    private static bool Idle(Service s) => s.Status is "stopped" or "inactive" or "disabled";
+    private readonly HashSet<string> expandedServices = new();
+    private static bool Running(Service s) => ServiceCatalog.Running(s);
+    private static bool Idle(Service s) => ServiceCatalog.Idle(s);
+    private StackPanel ServiceActions(Snapshot state, Service service)
+    {
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        foreach (var (operation,label) in new[]{("start","启动"),("stop","关闭"),("restart","重启")})
+        {
+            bool enabled=ServiceCatalog.Allowed(state,service,operation,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            var button=new Button {Content=label, IsEnabled=enabled, MinHeight=40, MinWidth=62, CornerRadius=new CornerRadius(10)};
+            ToolTipService.SetToolTip(button,enabled?label+service.Name:"当前状态或权限不支持此操作");
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button,label+service.Name);
+            button.Click+=async (_,_)=>await ActAsync(service,operation,label);
+            actions.Children.Add(button);
+        }
+        return actions;
+    }
+    private static Grid ServiceHeading(Service service,bool sub=false)
+    {
+        var grid=new Grid {ColumnSpacing=12};
+        grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        grid.Children.Add(new TextBlock{Text=service.Name,FontSize=sub?15:18,FontWeight=Microsoft.UI.Text.FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
+        var badge=new TextBlock{Text=ServiceCatalog.State(service),VerticalAlignment=VerticalAlignment.Center,Opacity=0.88};
+        Grid.SetColumn(badge,1);grid.Children.Add(badge);return grid;
+    }
     private void Render(Snapshot state)
     {
-        Updated.Text = "更新于 " + DateTimeOffset.FromUnixTimeMilliseconds(state.At).ToLocalTime().ToString("HH:mm:ss");
-        Healthy.Text = state.Services.Count(Running).ToString();
-        Stopped.Text = state.Services.Count(Idle).ToString();
-        Errors.Text = state.Services.Count(s => !Running(s) && !Idle(s)).ToString();
-        Rows.IsHitTestVisible = true;
-        var fingerprint = System.Text.Json.JsonSerializer.Serialize(new { state.Controls, state.Services });
-        if (lastRows == fingerprint) return;
-        lastRows = fingerprint;
-        Rows.Children.Clear();
-        foreach (var service in state.Services)
+        Updated.Text="已更新 "+DateTimeOffset.FromUnixTimeMilliseconds(state.At).ToLocalTime().ToString("HH:mm:ss");
+        var cards=ServiceCatalog.Cards(state.Services);
+        Healthy.Text=cards.Count(c=>Running(c.Service)).ToString();
+        Stopped.Text=cards.Count(c=>Idle(c.Service)).ToString();
+        Errors.Text=cards.Count(c=>!Running(c.Service)&&!Idle(c.Service)).ToString();
+        Rows.IsHitTestVisible=true;
+        var fingerprint=System.Text.Json.JsonSerializer.Serialize(new{state.Controls,cards});
+        if(lastRows==fingerprint||proxyPanel?.IsBusy==true||davPanel?.IsBusy==true)return;lastRows=fingerprint;proxyPanel=null;davPanel=null;resources.ClearCards();Rows.Children.Clear();lastCardCount=-1;
+        foreach(var card in cards)
         {
-            var grid = new Grid { Padding = new Thickness(0, 16, 0, 16), RowSpacing = 12 };
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition());
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var heading = new TextBlock { Text = service.Name, FontSize = 17, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
-            grid.Children.Add(heading);
-            var badge = new TextBlock { Text = service.Label, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.82 };
-            Grid.SetColumn(badge, 1);
-            grid.Children.Add(badge);
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            Grid.SetRow(actions, 1);
-            Grid.SetColumnSpan(actions, 2);
-            foreach (var (operation, label) in new[] { ("start", "启动"), ("stop", "关闭"), ("restart", "重启") })
+            var service=card.Service;
+            var stack=new StackPanel{Spacing=12,Padding=new Thickness(16)};
+            stack.Children.Add(ServiceHeading(service));
+            stack.Children.Add(ServiceActions(state,service));
+            var content=new StackPanel{Spacing=10};
+            if(!string.IsNullOrWhiteSpace(service.Detail)) content.Children.Add(new TextBlock{Text=service.Detail,TextWrapping=TextWrapping.Wrap,Opacity=0.83});
+            foreach(var nested in card.Mounts.Concat(card.Relay is null?Array.Empty<Service>():new[]{card.Relay}).Concat(card.Children))
             {
-                bool allowed = state.Controls.Contains(service.Id);
-                bool compatible = operation == "start" ? Idle(service) : Running(service);
-                var button = new Button { Content = label, IsEnabled = allowed && compatible, MinHeight = 40, MinWidth = 62, CornerRadius = new CornerRadius(10) };
-                ToolTipService.SetToolTip(button, !allowed ? "当前账户无控制权限" : !compatible ? "当前状态不支持此操作" : label + service.Name);
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label + service.Name);
-                button.Click += async (_, _) => await ActAsync(service, operation, label);
-                actions.Children.Add(button);
+                var part=new StackPanel{Spacing=7,Padding=new Thickness(10)};
+                part.Children.Add(ServiceHeading(nested,true));
+                if(!string.IsNullOrWhiteSpace(nested.Detail))part.Children.Add(new TextBlock{Text=nested.Detail,TextWrapping=TextWrapping.Wrap,Opacity=0.83});
+                part.Children.Add(ServiceActions(state,nested));
+                content.Children.Add(new Border{BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(10),BorderBrush=new SolidColorBrush(Windows.UI.Color.FromArgb(60,127,140,155)),Child=part});
             }
-            var details = new Button { Content = "详情", MinHeight = 40, CornerRadius = new CornerRadius(10) };
-            details.Flyout = new Flyout { Content = new TextBlock { MaxWidth = 300, TextWrapping = TextWrapping.Wrap,
-                Text = $"{service.Name} · {service.Label}\n{service.Detail ?? "未提供其他参数"}\n" +
-                    (state.Controls.Contains(service.Id) ? "仅可执行当前状态允许的操作。" : "只读 · 当前会话无控制权限。") } };
-            actions.Children.Add(details);
-            grid.Children.Add(actions);
-            Rows.Children.Add(new Border { BorderThickness = new Thickness(0, 1, 0, 0),
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(48, 127, 140, 155)), Child = grid });
+                        content.Children.Add(resources.Card(service.Id));
+            if(service.Id=="webdav") { davPanel=new NativeDavPanel(()=>session.DavReader,()=>WinRT.Interop.WindowNative.GetWindowHandle(this));content.Children.Add(davPanel.View); }
+            if(service.Id=="codex-proxy"&&session.ProxyReader is BigMessages reader){proxyPanel=new NativeProxyPanel(reader);content.Children.Add(proxyPanel);}
+            var expander=new Expander{Header="服务详细信息",Content=content,IsExpanded=expandedServices.Contains(service.Id),HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch};
+            expander.Expanding+=(_,_)=>expandedServices.Add(service.Id);expander.Collapsed+=(_,_)=>expandedServices.Remove(service.Id);stack.Children.Add(expander);
+            var border=new Border{VerticalAlignment=VerticalAlignment.Top,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(16),BorderBrush=new SolidColorBrush(Windows.UI.Color.FromArgb(64,127,140,155)),Child=stack};
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(border,service.Name+"服务卡片");Rows.Children.Add(border);
         }
+        ReflowServiceCards();
+    }
+
+    private int lastColumns,lastCardCount;
+    private void ReflowServiceCards(){
+        int columns=Rows.ActualWidth>=1120?3:Rows.ActualWidth>=660?2:1;
+        if(lastColumns==columns&&lastCardCount==Rows.Children.Count)return;
+        lastColumns=columns;lastCardCount=Rows.Children.Count;Rows.RowDefinitions.Clear();Rows.ColumnDefinitions.Clear();
+        for(int i=0;i<columns;i++)Rows.ColumnDefinitions.Add(new ColumnDefinition());
+        for(int i=0;i<(Rows.Children.Count+columns-1)/columns;i++)Rows.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        for(int i=0;i<Rows.Children.Count;i++){if(Rows.Children[i] is FrameworkElement card){Grid.SetRow(card,i/columns);Grid.SetColumn(card,i%columns);}}
     }
 
     private async Task ActAsync(Service service, string operation, string label)
     {
         if (busy || exiting || current == null) return;
         if (capture || !await ConfirmAsync($"{label}{service.Name}？", "将操作 Big 上的实际服务，当前连接可能中断。", label)) return;
-        if (current?.Snapshot?.Controls.Contains(service.Id) != true) { Fail("权限已变化，请刷新。"); return; }
+        if (current?.Snapshot is not Snapshot fresh || !ServiceCatalog.Allowed(fresh, service, operation, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())) { Fail("权限已变化，请刷新。"); return; }
         await RequestAsync(new { op = "action", id = service.Id, action = operation }, "后台已接收" + label + "请求");
     }
 
@@ -391,6 +417,23 @@ public sealed partial class MainWindow : Window
             using var output = File.Create(Path.Combine(AppContext.BaseDirectory,name));
             await png.CopyToAsync(output);
         }
+        // Render the same synthetic status shape the canonical Web catalog uses, not production data.
+        var sampleRows=new[]{new Service("webdav-c","WebDAV C 盘","healthy", "",null),new Service("webdav-d","WebDAV D 盘","healthy","",null),new Service("receiver","Big 与 Flip 2 互通","healthy","",null),new Service("relay","摄像头推流","healthy","",null,"obs-camera"),new Service("obs-camera","监控","healthy","",null,null,"zte-native"),new Service("obs-desktop","录屏","healthy","",null),new Service("obs-notifier","OBSNotifier","healthy","",null,"obs-desktop"),new Service("codex-proxy","Codex Proxy","healthy","",null),new Service("ssh","SSH","healthy","",null),new Service("tailscale","Tailscale","healthy","",null),new Service("easytier","EasyTier","healthy","",null),new Service("piulink","PiuLink","healthy","",null),new Service("webdav","WebDAV","healthy","",null)};
+        var sample=new Snapshot(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),sampleRows,new[]{"webdav-c","webdav-d","receiver","obs-camera","obs-desktop","obs-notifier","codex-proxy","webdav"});
+        Navigate(false);Render(sample);
+        var names=Rows.Children.OfType<Border>().Select(b=>Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b)).ToArray();
+        if(!names.SequenceEqual(new[]{"WebDAV服务卡片","Flip2 推送服务卡片","监控服务卡片","录屏服务卡片","Codex Proxy服务卡片"})||Healthy.Text!="5")throw new InvalidOperationException("catalog rendering mismatch");
+        var actualChildren=Rows.Children.OfType<Border>().Select(b=>((b.Child as StackPanel)?.Children.OfType<Expander>().Single().Content as StackPanel)?.Children.OfType<Border>().Count()??-1).ToArray();
+        if(!actualChildren.SequenceEqual(new[]{2,0,1,1,0}))throw new InvalidOperationException("nested service rendering mismatch");
+        if(managedFixture){
+            var reader=session.ResourceReader??throw new InvalidOperationException("resource reader absent");
+            await resources.TickAsync(reader,true);
+            if(resources.VerifiedPointCount<1||!resources.VerifiedCardText("webdav").Contains("CPU 3.0%")||!resources.VerifiedCardText("codex-proxy").Contains("CPU 0.0%")||!resources.VerifiedCardText("obs-camera").Contains("CPU 0.4%"))throw new InvalidOperationException("resource endpoint or card values mismatch");
+        }
+        await Task.Delay(300);ReflowServiceCards();
+        if(Rows.ActualWidth>=660&&Rows.ColumnDefinitions.Count<2)throw new InvalidOperationException("responsive card layout mismatch");
+        await Save("desktop-services-parity.png");
+        Navigate(true);
         await Save("desktop-settings.png");
         if(((SolidColorBrush)Surface.Background).Color != Microsoft.UI.Colors.Black) throw new InvalidOperationException("amoled");
         ThemeChoice.SelectedIndex=1;
@@ -415,6 +458,7 @@ public sealed partial class MainWindow : Window
         await Task.Delay(400);
         await ReadAsync();
         if (!AppWindow.IsVisible || session.ProcessId != pid || current?.Snapshot == state || current?.Snapshot == null) throw new InvalidOperationException("restore");
-        File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"desktop-ok.json"),System.Text.Json.JsonSerializer.Serialize(new { pid, services=state.Services.Length, controls=state.Controls.Length, webToggle=true, trayRestore=true, closeToTray=true, backendPid, managedFixture, realRoutes=managedFixture, themes=true }));
+        File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"desktop-ok.json"),System.Text.Json.JsonSerializer.Serialize(new { pid, services=state.Services.Length, controls=state.Controls.Length, webToggle=true, trayRestore=true, closeToTray=true, backendPid, managedFixture, realRoutes=managedFixture, themes=true, catalogCards=5, nestedParity=true, resourceFixture=managedFixture, responsiveColumns=Rows.ColumnDefinitions.Count }));
     }
 }
+
