@@ -1,3 +1,4 @@
+import RequestContentPanel from './request-content-panel'
 import {canRequestKeyReveal,verifiedKeyUrl} from './key-access'
 import MeterPanel from './meter-panel'
 import {consoleFetch} from './console-session.ts'
@@ -217,6 +218,7 @@ export default function CodexProxyPanel(){
      </Space>
     </List.Item>}/>
    </Space>},
+   {key:'request-content',label:'请求审计',children:<RequestContentPanel api={proxyRequest} keys={status?.keys??[]} allowed={authorized&&localAdmin}/>},
    {key:'usage',label:'用量与额度',children:<MeterPanel api={proxyRequest} keys={status?.keys??[]} models={status?.supportedModels??[]}/>},
    {key:'audit',label:'逐次调用明细',children:<AuditPanel rows={status?.recent} keys={status?.keys??[]} limit={status?.recentLimit} initialKey={auditKey} reload={()=>void refresh()}/>},
    {key:'api',label:'API 类型与参数',children:<>

@@ -6,7 +6,7 @@ export type History={labels:Record<string,string>;points:Point[]}
 export function parseHistory(x:unknown):History{
  if(!record(x)||!record(x.labels)||!Array.isArray(x.points)||x.points.length>380)throw new Error('资源历史格式无效')
  const labels=Object.fromEntries(Object.entries(x.labels).filter(([k,v])=>/^[A-Za-z0-9][A-Za-z0-9_:-]{0,120}$/.test(k)&&typeof v==='string')) as History['labels']
- if(Object.hasOwn(labels,'system:main'))labels['system:main']='总用量'
+ if(Object.hasOwn(labels,'system:main'))labels['system:main']='系统总用量'
  const known=new Set(Object.keys(labels)), times=new Set<number>()
  const points=x.points.map((p:unknown):Point=>{
   if(!record(p)||typeof p.t!=='number'||!Number.isFinite(p.t)||p.t<=0||!record(p.v)||times.has(p.t))throw new Error('资源采样格式无效')
