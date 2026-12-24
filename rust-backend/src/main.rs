@@ -29,6 +29,7 @@ mod flutter_preview;
 mod resident;
 mod codex_proxy_intent;
 mod codex_proxy_admin;
+mod public_proxy_funnel;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Form, Path as RoutePath, State},
@@ -914,3 +915,4 @@ fn dav_fixture_routes()->Router<Shared>{
  let router=router.route("/api/webdav/mounts/{id}/contents",get(dav_mounts::contents)).route("/api/webdav/mounts/{id}/download",get(dav_mounts::download));
  router
 }
+

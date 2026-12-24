@@ -4,15 +4,15 @@ import MeterPanel from './meter-panel'
 import {consoleFetch} from './console-session.ts'
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {Alert,Button,Collapse,Descriptions,Flex,Input,List,Modal,ConfirmModal,Select,Space,Tabs,Tag,Typography} from './shadcn-controls'
-import {callableModels,configuredIngresses,protocolLabels,requestRoutes,type Protocol} from './codex-proxy-inventory'
+import {callableModels,configuredIngresses,protocolLabels,requestRoutes,verifiedPublicIngress,type Protocol} from './codex-proxy-inventory'
 type Usage={requests:number;failed:number;aborted:number;inputTokens:number;outputTokens:number;reportedTurns:number;lastAt:string|null;endpoints?:Record<string,Usage>}
 type ProxyKey={createdAt?:string|null;revealable?:boolean;id:string;label:string;revokedAt:string|null;usage:Usage}
-type Status={legacyRevealable?:boolean;legacyUsage?:Usage;recent?:Audit[];recentLimit?:number;keys:ProxyKey[];supportedModels:string[];efforts:string[];persisted:boolean;config:{defaultModel:string;runtime:string;effortByModel:Record<string,string>}}
-const ingresses=configuredIngresses({
+type Status={publicIngress?:unknown;legacyRevealable?:boolean;legacyUsage?:Usage;recent?:Audit[];recentLimit?:number;keys:ProxyKey[];supportedModels:string[];efforts:string[];persisted:boolean;config:{defaultModel:string;runtime:string;effortByModel:Record<string,string>}}
+const ingressHosts={
  easytier:import.meta.env.VITE_WD_EASYTIER_HOST,
  tailscaleIp:import.meta.env.VITE_WD_TAIL_IP,
  tailscaleDns:import.meta.env.VITE_WD_TAIL_DNS,
-})
+}
 const url='/api/codex-proxy/admin'
 const auth='Authorization: Bearer <Key>'
 const specs=[
@@ -83,13 +83,16 @@ async function proxyRequest(path='',fields?:Record<string,string>,signal?:AbortS
  if(!r.ok)throw Error('代理管理请求未确认（HTTP '+r.status+'）。')
  return r.json()
 }
-function InventoryPanel({status,stale}:{status?:Status;stale:boolean}){
+export function InventoryPanel({status,stale}:{status?:Status;stale:boolean}){
  const [filter,setFilter]=useState<Protocol|'all'>('all')
  const models=callableModels(status?.supportedModels)
+ const publicReceipt=stale?undefined:verifiedPublicIngress(status?.publicIngress)
+ const ingresses=configuredIngresses(ingressHosts,publicReceipt)
  return <Space direction="vertical" style={{width:'100%'}}>
   <Typography.Text strong>协议与后端</Typography.Text>
   <Typography.Text>已启用：Chat Completions、Responses、Ollama 兼容接口。</Typography.Text><Typography.Text>未启用：本地模型路由。Ollama 接口会转给 Codex，不在 Big 上运行模型。</Typography.Text>
   <Typography.Text type="secondary">仅显示实际配置的访问入口。</Typography.Text>
+  {!publicReceipt&&<Alert type="info" message={stale||!status?"公网入口状态未确认；保留已配置的私网入口。":"公网入口尚未通过部署验收；保留已配置的私网入口。"}/> }
   <Collapse items={ingresses.map(ingress=>({key:ingress.id,label:<Flex wrap="wrap" align="center" gap={7}>
    <Typography.Text strong>{ingress.label}</Typography.Text><Typography.Text code>{ingress.base}/v1</Typography.Text>
   </Flex>,children:<Space direction="vertical" style={{width:'100%'}}>
@@ -251,3 +254,4 @@ export default function CodexProxyPanel(){
   </Modal>
  </section>
 }
+

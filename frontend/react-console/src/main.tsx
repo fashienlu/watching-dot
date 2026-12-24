@@ -171,7 +171,7 @@ function App(){
  {!cards.length&&<Empty description="没有已登记的服务"/>}
  <Row gutter={{xs:12,lg:24}} className="wd-service-grid" aria-label="服务列表">{cards.map(({s,mounts,children,relay})=><Col xs={24} lg={24} xl={12} className="wd-service-column" key={s.id}><ProCard className="wd-service-card" data-wd-service={s.id} title={<ServiceTitle id={s.id} name={s.name}/>} extra={<span aria-label={s.name+'运行状态'}><ServiceState service={s} waiting={pending===s.id}/></span>} bordered>
  <div className="wd-service-actions">{control(s)}</div>
- {s.id==='codex-proxy' && import.meta.env.VITE_WD_TAIL_DNS==='wd-example.invalid' && <div className="wd-service-panel"><a href="https://wd-example.invalid/codex/v1/models" target="_blank" rel="noopener noreferrer">HTTPS API: https://wd-example.invalid/codex/v1</a></div>}
+ {/* Codex Proxy API ingress inventory is rendered by CodexProxyPanel; no conflicting fixed primary URL. */}
  <Collapse size="small" ghost expandIconPosition="end" destroyOnHidden className="wd-service-collapse"
   activeKey={openCards.includes(s.id)?[s.id]:[]} onChange={keys=>setCardOpen(s.id,keys.length>0)}
   items={[{key:s.id,label:s.id==='codex-proxy'?'代理用量、Key 与明细':s.id==='receiver'?'消息与通知设置':'服务参数与资源',children:<div aria-label={s.name+'详情'}>
@@ -183,7 +183,7 @@ function App(){
   const c=m.id==='webdav-c', state=stateText(m), url=new URL('/',location.href)
   url.protocol='https:';url.port=c?'18443':'18444'
   return <List.Item key={m.id}><Space wrap>
-    <strong>{c?'LOCAL_PATH_REQUIRED':'LOCAL_PATH_REQUIRED'}</strong><Tag color={state.tone==='ok'?'success':state.tone==='error'?'error':undefined}>{state.text}</Tag>
+    <strong>{c?'C:\\':'D:\\'}</strong><Tag color={state.tone==='ok'?'success':state.tone==='error'?'error':undefined}>{state.text}</Tag>
     {control({...m,name:c?'C 盘':'D 盘'},'mount')}
     {state.tone==='ok'&&<Button href={url.href} target="_blank" rel="noopener noreferrer">打开目录</Button>}
   </Space></List.Item>
@@ -222,3 +222,4 @@ function ConsoleEntry(){
  </main>
 }
 createRoot(document.getElementById('root')!).render(<ConsoleEntry/>)
+

@@ -1,5 +1,15 @@
 [
   {
+    "title": "Watching Dot v33.12",
+    "date": "正式时间以实际发布为准",
+    "items": [
+      "Codex Proxy 在接口清单中将已验收的公网 HTTPS 入口置于首位，明确标记为主入口；保留 Big 本机、EasyTier、Tailscale IPv4 和 MagicDNS 四种原有地址。",
+      "公网入口由后端读取严格校验的部署验收凭据，展示实际验收时间而非虚假的实时在线状态；未配置、无效或状态读取失败时不展示公网地址。",
+      "保留现有 Tailscale 私网 443 路由和内部管理入口。公开入口仅用于通过 API Key 认证的业务接口，不公开 WD 或管理服务。"
+    ],
+    "version": "v33.12"
+  },
+  {
     "title": "Watching Dot v33.11",
     "date": "正式时间以实际发布为准",
     "items": [
@@ -124,3 +134,4 @@
     "version": "v33"
   }
 ]
+

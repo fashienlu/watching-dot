@@ -1,6 +1,6 @@
 use serde_json::{Value,json};
 use std::path::Path;
-pub const CURRENT:&str="v33.11";
+pub const CURRENT:&str="v33.12";
 const HISTORY:&str=include_str!("release-history.json");
 fn valid_version(v:&str)->bool{
     let parts:Vec<_>=v.strip_prefix('v').unwrap_or("").split('.').collect();
@@ -46,3 +46,4 @@ mod tests{
   std::fs::remove_file(path).unwrap();let _=std::fs::remove_dir(r.join("data"));let _=std::fs::remove_dir(r);
  }
 }
+

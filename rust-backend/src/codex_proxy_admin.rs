@@ -52,10 +52,12 @@ fn local(secret:String,method:&'static str,path:String,data:Vec<u8>)->Option<(u1
 async fn invoke(a:&Shared,method:&'static str,path:String,body:Value,one_time:bool)->Response{
     let Some(secret)=token(&a.root)else{return err(StatusCode::SERVICE_UNAVAILABLE)};
     let data=if body.is_null(){Vec::new()}else{serde_json::to_vec(&body).unwrap_or_default()};
+    let add_public_ingress=method=="GET"&&path=="/admin/v1/status";
     let t=tokio::task::spawn_blocking(move||local(secret,method,path,data));
     match tokio::time::timeout(Duration::from_secs(4),t).await.ok().and_then(|o|o.ok()).flatten(){
       Some((code,mut value)) if (200..300).contains(&code)=>{
         if !one_time && let Some(obj)=value.as_object_mut(){obj.remove("token");}
+        if add_public_ingress && let Some(obj)=value.as_object_mut(){obj.insert("publicIngress".into(),super::public_proxy_funnel::snapshot(&a.root));}
         (StatusCode::from_u16(code).unwrap_or(StatusCode::OK),[(axum::http::header::CACHE_CONTROL,"no-store")],Json(value)).into_response()
       },
       Some((400|404|409|422|429,_))=>err(StatusCode::CONFLICT),
@@ -214,3 +216,4 @@ pub async fn mutate(a:Shared,peer:SocketAddr,ingress_port:u16,h:HeaderMap,op:Str
    assert!(!key_id("../anything"));assert!(!key_id("01AE1436-e408-4645-941d-0c9fabae7d99"));
  }
 }
+
