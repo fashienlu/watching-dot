@@ -68,7 +68,7 @@ mod gate_tests{
  #[ignore]
  async fn signed_read_only(){
  let token=random_token();let sid=random_token();let host="127.0.0.1:18446";
- let a=Arc::new(App{scope:network::Scope{private:true,port:18446},flutter_home:false,root:Default::default(),assets:Default::default(),page:String::new(),auth:None,passwordless:false,sessions:Mutex::new(HashMap::from([(sid.clone(),Instant::now()+Duration::from_secs(30))])),limits:Mutex::new(Attempt{count:0,until:Instant::now()}),login_slot:Mutex::new(()),snapshot:Default::default(),ops:Arc::new(operations::Queue::new(false)),devices:DeviceState::default(),virtual_view:vscreen::Virtual::default()});
+ let a=Arc::new(App{scope:network::Scope{private:true,port:18446},flutter_home:false,root:Default::default(),assets:Default::default(),page:String::new(),auth:None,passwordless:false,sessions:Mutex::new(crate::SessionCache::from_expirations(HashMap::from([(sid.clone(),Instant::now()+Duration::from_secs(30))]))),limits:Mutex::new(Attempt{count:0,until:Instant::now()}),login_slot:Mutex::new(()),snapshot:Default::default(),ops:Arc::new(operations::Queue::new(false)),devices:DeviceState::default(),virtual_view:vscreen::Virtual::default()});
  let mut h=HeaderMap::new();
  let call=|dev:&str,headers,form_token:String|post_line(State(a.clone()),Path(dev.to_owned()),headers,Form(Line{command:"getprop ro.build.version.release".to_owned(),form_token}));
  assert_eq!(call("tv",h.clone(),token.clone()).await.status(),401);

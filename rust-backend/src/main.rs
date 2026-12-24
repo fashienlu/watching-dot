@@ -16,6 +16,9 @@ mod network;
 mod entry;
 mod mobile_peer;
 mod trusted_access;
+mod session_cache;
+#[cfg(test)] mod session_http_tests;
+use session_cache::SessionCache;
 mod vscreen;
 mod zte_native;
 mod dav_path_policy;
@@ -29,7 +32,7 @@ mod codex_proxy_admin;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Form, Path as RoutePath, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, Method, StatusCode, header},
     middleware::{self},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -72,7 +75,7 @@ struct ObsAuth {server_port:u16,server_enabled:bool,auth_required:bool,server_pa
 struct Attempt { count:u8, until:Instant }
 struct App {
     scope:network::Scope, root:PathBuf, assets:PathBuf, page:String, auth:Option<Auth>, flutter_home:bool, passwordless:bool, 
-    sessions:Mutex<HashMap<String,Instant>>, limits:Mutex<Attempt>,
+    sessions:Mutex<SessionCache>, limits:Mutex<Attempt>,
     login_slot:Mutex<()>, snapshot:RwLock<Value>, ops:Arc<operations::Queue>, devices:devices::DeviceState, virtual_view:vscreen::Virtual,
 }
 type Shared = Arc<App>;
@@ -120,10 +123,16 @@ fn auth_ok(auth:&Auth,password:&str,username:&str)->bool{
         && bool::from(actual.as_slice().ct_eq(expected.as_slice())) && equal(username,&auth.username)
 }
 async fn authenticated(a:&App,h:&HeaderMap)->bool{
+    authenticated_for(a,h,true).await
+}
+async fn authenticated_for(a:&App,h:&HeaderMap,touch:bool)->bool{
     let Some(token)=cookie_value(h,"__Host-wd-rust") else{return false};
-    let mut s=a.sessions.lock().await;
-    s.retain(|_,end|*end>Instant::now());
-    s.contains_key(&token)
+    a.sessions.lock().await.authenticate(&token,Instant::now(),touch)
+}
+async fn issue_session(a:&App,replace:Option<&str>,confirmed:bool)->String{
+    let mut sessions=a.sessions.lock().await;
+    if let Some(old)=replace{sessions.remove(old);}
+    sessions.issue(Instant::now(),SESSION_LIFE,confirmed)
 }
 async fn home(State(a):State<Shared>,h:HeaderMap)->Response{
     let form=cookie_value(&h,"__Host-wd-rust-form").unwrap_or_else(random_token);
@@ -150,12 +159,8 @@ async fn login(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Login>)->Response
         return (StatusCode::UNAUTHORIZED,"账号或密码不正确").into_response()
     }
     a.limits.lock().await.count=0;
-    let t=random_token();
-    let mut s=a.sessions.lock().await;
-    if let Some(old)=cookie_value(&h,"__Host-wd-rust"){s.remove(&old);}
-    s.retain(|_,end|*end>Instant::now());
-    if s.len()>=64{return (StatusCode::SERVICE_UNAVAILABLE,"会话已满").into_response()}
-    s.insert(t.clone(),Instant::now()+SESSION_LIFE);
+    let old=cookie_value(&h,"__Host-wd-rust");
+    let t=issue_session(&a,old.as_deref(),true).await;
     (StatusCode::SEE_OTHER,[(header::LOCATION,"/".to_string()),(header::SET_COOKIE,cookie("__Host-wd-rust",&t,28800))]).into_response()
 }
 async fn logout(State(a):State<Shared>,h:HeaderMap,Form(f):Form<Logout>)->Response{
@@ -383,10 +388,10 @@ fn router_with_receiver_control(a:Shared,ingress:network::Scope,messaging:Option
     let router=Router::new()
         .route("/wd",get({
             let wd_state=web_react_state.clone();
-            move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap|{
+            move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap,method:Method|{
                 let a=wd_state.clone();async move{
                     if !a.passwordless{return axum::response::Redirect::temporary("/").into_response()}
-                    trusted_access::open_web_react(&a,&h,peer,app_port).await
+                    trusted_access::open_web_react(&a,&h,peer,app_port,method==Method::HEAD).await
                 }
             }
         }))
@@ -397,16 +402,16 @@ fn router_with_receiver_control(a:Shared,ingress:network::Scope,messaging:Option
                 else {home(State(a),h).await}
             }
         })).route("/login",post(login)).route("/logout",post(logout))
-        .route("/web/",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap|{
+        .route("/web/",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap,method:Method|{
             let a=browser_state.clone(); async move {
-                if a.passwordless {trusted_access::open(&a,&h,peer,app_port).await}
+                if a.passwordless {trusted_access::open(&a,&h,peer,app_port,method==Method::HEAD).await}
                 else {flutter_preview::browser(State(a),h).await}
             }
         }))
-        .route("/desktop-react/",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap|{
+        .route("/desktop-react/",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap,method:Method|{
             let a=react_state.clone(); async move {
                 if !a.passwordless{return StatusCode::NOT_FOUND.into_response()}
-                trusted_access::open_desktop_react(&a,&h,peer,app_port).await
+                trusted_access::open_desktop_react(&a,&h,peer,app_port,method==Method::HEAD).await
             }
         }))
         .route("/desktop-react/assets/{name}",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap,axum::extract::Path(name):axum::extract::Path<String>|{
@@ -415,10 +420,10 @@ fn router_with_receiver_control(a:Shared,ingress:network::Scope,messaging:Option
                 desktop_react::asset(&a,&h,&name,false).await
             }
         }))
-        .route("/react/",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap|{
+        .route("/react/",get(move |axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<SocketAddr>,h:HeaderMap,method:Method|{
             let a=web_react_state.clone();async move{
               if !a.passwordless{return StatusCode::NOT_FOUND.into_response()}
-              trusted_access::open_web_react(&a,&h,peer,app_port).await
+              trusted_access::open_web_react(&a,&h,peer,app_port,method==Method::HEAD).await
             }
         }))
         .route("/react/assets/{name}",get(|State(a):State<Shared>,h:HeaderMap,axum::extract::Path(name):axum::extract::Path<String>|async move {
@@ -469,11 +474,7 @@ fn router_with_receiver_control(a:Shared,ingress:network::Scope,messaging:Option
             let mobile=mobile.clone();let a=session_app.clone();
             async move {
                 if let Err(status)=mobile.verify_mobile_console(peer.ip(),&h).await{return status.into_response()}
-                let t=random_token();
-                let mut s=a.sessions.lock().await;
-                s.retain(|_,end|*end>Instant::now());
-                if s.len()>=64{return StatusCode::SERVICE_UNAVAILABLE.into_response()}
-                s.insert(t.clone(),Instant::now()+SESSION_LIFE);
+                let t=issue_session(&a,None,true).await;
                 (StatusCode::NO_CONTENT,[(header::SET_COOKIE,cookie("__Host-wd-rust",&t,28800))]).into_response()
             }
         })).merge(messaging.router())
@@ -519,7 +520,7 @@ async fn main()->Result<(),Box<dyn Error+Send+Sync>>{
     if !page.contains("{{FORM_TOKEN}}")||!bundled&&!page.contains("data-view=\"dashboard\""){return Err("Invalid Vue build".into())}
     let ops=if windows{operations::Queue::for_windows(root.clone())}else{operations::Queue::new(simulated)};
     let scope=network::Scope{port:if production{18446}else{PORT},private:production};
-    let a=Arc::new(App {scope,root,assets,page,auth,flutter_home,passwordless,sessions:Mutex::new(HashMap::new()),
+    let a=Arc::new(App {scope,root,assets,page,auth,flutter_home,passwordless,sessions:Mutex::new(SessionCache::default()),
         limits:Mutex::new(Attempt{count:0,until:Instant::now()}),login_slot:Mutex::new(()),
         snapshot:RwLock::new(json!({"at":null,"services":[],"controls":[]})),ops:Arc::new(ops),devices:devices::DeviceState::default(),virtual_view:vscreen::Virtual::default()});
     if production { native_metrics::start(a.root.clone()); }
@@ -628,7 +629,7 @@ mod tests{
         let addr = listener.local_addr().unwrap();
         let scope=network::Scope {port:addr.port(),private:false};
         let token=random_token();
-        let sessions=HashMap::from([(token.clone(), Instant::now()+Duration::from_secs(150))]);
+        let sessions=SessionCache::from_expirations(HashMap::from([(token.clone(), Instant::now()+Duration::from_secs(150))]));
         let a=Arc::new(App {
             scope,root:root.clone(),assets:root.clone(),page:String::new(),auth:None,flutter_home:false,passwordless:true,
             sessions:Mutex::new(sessions),limits:Mutex::new(Attempt{count:0,until:Instant::now()}),
@@ -773,7 +774,7 @@ mod tests{
         let form=random_token();
         let app=Arc::new(App{
             scope,root:root.clone(),assets:root.clone(),page:String::new(),auth:None,flutter_home:false,passwordless:true,
-            sessions:Mutex::new(HashMap::from([(session.clone(),Instant::now()+Duration::from_secs(60))])),
+            sessions:Mutex::new(SessionCache::from_expirations(HashMap::from([(session.clone(),Instant::now()+Duration::from_secs(60))]))),
             limits:Mutex::new(Attempt{count:0,until:Instant::now()}),login_slot:Mutex::new(()),
             snapshot:RwLock::new(json!({"at":now(),"services":[{"id":"codex-proxy","name":"Codex Proxy","status":"healthy"}]})),
             ops:Arc::new(operations::Queue::for_proxy_fixture(root.clone(),port)),
@@ -838,7 +839,7 @@ mod tests{
         let root=std::env::temp_dir();
         let app=Arc::new(App{
             scope,root:root.clone(),assets:root,page:String::new(),auth:None,flutter_home:false,passwordless:true,
-            sessions:Mutex::new(HashMap::from([(session.clone(),Instant::now()+Duration::from_secs(60))])),
+            sessions:Mutex::new(SessionCache::from_expirations(HashMap::from([(session.clone(),Instant::now()+Duration::from_secs(60))]))),
             limits:Mutex::new(Attempt{count:0,until:Instant::now()}),login_slot:Mutex::new(()),
             snapshot:RwLock::new(json!({"at":now(),"services":[{"id":"receiver","status":"unknown"}]})),
             ops:Arc::new(operations::Queue::new(true)),

@@ -112,7 +112,7 @@ mod tests{
   let session=random_token();let form=random_token();
   let app=Arc::new(App{
    scope,root:root.clone(),assets:root.clone(),page:String::new(),auth:None,flutter_home:false,passwordless:true,
-   sessions:Mutex::new(HashMap::from([(session.clone(),Instant::now()+Duration::from_secs(60))])),
+   sessions:Mutex::new(crate::SessionCache::from_expirations(HashMap::from([(session.clone(),Instant::now()+Duration::from_secs(60))]))),
    limits:Mutex::new(super::super::Attempt{count:0,until:Instant::now()}),login_slot:Mutex::new(()),
    snapshot:RwLock::new(json!({})),ops:Arc::new(operations::Queue::new(true)),
    devices:devices::DeviceState::default(),virtual_view:vscreen::Virtual::default(),
