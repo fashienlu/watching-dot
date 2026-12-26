@@ -18,7 +18,7 @@ Watching Dot 是一套面向自托管设备的服务控制台。它把 Windows �
 
 Watching Dot 的后端使用 Rust。Web（React）和 Windows（Electron + React）已有部署版本；Android（React Native）仍在独立验收，尚未替换正式版。业务代码优先用 TypeScript，Web 使用 Vite、Tailwind CSS 和 pnpm。
 
-- [开发历程、技术选型和验收规范](DEVELOPMENT.md)
+- [现行跨端前端设计规范](docs/FRONTEND-DESIGN.md) · [开发历程、技术选型和验收规范](DEVELOPMENT.md)
 - [部署边界](docs/deployment.md) · [消息中心设计](docs/message-center.md) · [发布记录](CHANGELOG.md)
 - [Rust 后端](rust-backend/) · [React Web 源码](frontend/react-console/)
 
