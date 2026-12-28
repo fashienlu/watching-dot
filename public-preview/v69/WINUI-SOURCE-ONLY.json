@@ -1,0 +1,305 @@
+{
+  "files": [
+    {
+      "path": "windows/brand/watching-dot.ico",
+      "bytes": 7504,
+      "sha256": "934b7debc3f5a7e11264ec6ad18a271efa94d003b85322807082ddaa2e1a0c9c"
+    },
+    {
+      "path": "windows/brand/watching-dot.svg",
+      "bytes": 338,
+      "sha256": "5d610c1366e151a61e47fbe2d65bf4f27c4ba989b1ccd0bf77680e92d0b8fb0e"
+    },
+    {
+      "path": "windows/frontend/react-console/src/wd-notices.json",
+      "bytes": 1364,
+      "sha256": "0b957236d858f395e375419b1a78136414f6c78b5dc8e805ba45525ef521c79e"
+    },
+    {
+      "path": "windows/host/Cargo.lock",
+      "bytes": 3090,
+      "sha256": "6fb5f60f004f1232bc367ecf4cf47fc0ce3b8ced35857ad26c2a0123854f45f8"
+    },
+    {
+      "path": "windows/host/Cargo.toml",
+      "bytes": 163,
+      "sha256": "2109db512bb371f49bc708c6ee6bbc0544356502b952207cb78694fd16b2a03d"
+    },
+    {
+      "path": "windows/host/src/main.rs",
+      "bytes": 12087,
+      "sha256": "2158dca61ce7cdba5706f9d8b5a06c66e940975f998843bd29ac8ce30a61e294"
+    },
+    {
+      "path": "windows/host/src/managed.rs",
+      "bytes": 6725,
+      "sha256": "36f410ce782dc7a1f9c1333c0f625670d56670d0a24637a72654cfc9bbf37df0"
+    },
+    {
+      "path": "windows/host/src/public_ingress.rs",
+      "bytes": 4466,
+      "sha256": "5c90d1c3f028344a7bcddbd4ae7865b38c533e447011eae15c78ebbaae4143b7"
+    },
+    {
+      "path": "windows/windows-desktop/app.manifest",
+      "bytes": 604,
+      "sha256": "b9c20a9379427b2d941728048cb85c4b5110c2e99dceca0094696106475e3173"
+    },
+    {
+      "path": "windows/windows-desktop/App.xaml",
+      "bytes": 4169,
+      "sha256": "eaa49e372cbda15fe82107ce9449ae293acc0c0cc7baeb5849b6486f9b3c796d"
+    },
+    {
+      "path": "windows/windows-desktop/App.xaml.cs",
+      "bytes": 2647,
+      "sha256": "7da7c6271d86039d56ab65240ceb338407120193fb819598d1a9bff84f61e63e"
+    },
+    {
+      "path": "windows/windows-desktop/ArchiveTimeline.cs",
+      "bytes": 2168,
+      "sha256": "6f33d8eefc93986dcf918147661bae906f0ee5a101489147303525977d02ab0a"
+    },
+    {
+      "path": "windows/windows-desktop/BigMessages.Clipboard.cs",
+      "bytes": 4370,
+      "sha256": "8659b6aba005e68e2ef9440b7ba8e937fa87aab9a9812b2f05121096f98a65b0"
+    },
+    {
+      "path": "windows/windows-desktop/BigMessages.cs",
+      "bytes": 13495,
+      "sha256": "d42918fc711f2903c8ab84e6438b6100a880a5a508eb311bcf12517a4a3a0866"
+    },
+    {
+      "path": "windows/windows-desktop/BigMessages.Dav.cs",
+      "bytes": 5916,
+      "sha256": "f91341e3907d3a550be8cf47f654016a7e1ff74a96b2a9957eeae1123111bc79"
+    },
+    {
+      "path": "windows/windows-desktop/BigMessages.Device.cs",
+      "bytes": 3843,
+      "sha256": "e1a3330e00f35950162b3cae947d06c621774aafc3b39253ad43056ba79705ee"
+    },
+    {
+      "path": "windows/windows-desktop/BigMessages.Media.cs",
+      "bytes": 6277,
+      "sha256": "23b1f0e4233048165bb1fa27087f8643e0269b51c06d9ff882190bdf579edd09"
+    },
+    {
+      "path": "windows/windows-desktop/BigMessages.Proxy.cs",
+      "bytes": 2725,
+      "sha256": "035cb24a7512e2fad23ad4a893c75db1d30dd681c8994bf7819cc8f935553e3a"
+    },
+    {
+      "path": "windows/windows-desktop/BigMessages.Release.cs",
+      "bytes": 812,
+      "sha256": "379029c2db573788f0a9297d6bc503ae75ee5ee6fb97390c4b453f6f5f57a4a1"
+    },
+    {
+      "path": "windows/windows-desktop/BigMessages.Resources.cs",
+      "bytes": 2390,
+      "sha256": "378cea2da018ac4eb87718b49b909fb9172fc510eeddb744a99b473fc7bb23a2"
+    },
+    {
+      "path": "windows/windows-desktop/DavContract.cs",
+      "bytes": 5295,
+      "sha256": "43da3161c36382ab1c5d5e48430c3e0b8e7d9aec6140649b31cd7c06c4697de5"
+    },
+    {
+      "path": "windows/windows-desktop/DesktopNotices.cs",
+      "bytes": 3266,
+      "sha256": "8b4a3809244f644cefebaf35af76dbf95dfd0f16029fdb00bf9a2427ce13c02e"
+    },
+    {
+      "path": "windows/windows-desktop/DesktopSession.cs",
+      "bytes": 6602,
+      "sha256": "7b04c6eb8377719121038f3a180f9ca2ea16dfd8f6b81f881f830b97c97067bc"
+    },
+    {
+      "path": "windows/windows-desktop/DesktopSession.Direct.cs",
+      "bytes": 2774,
+      "sha256": "77d9f6969e60719c39e07a309ff15c871c6edf481ca69f2cd3a8f7f45fd20ac4"
+    },
+    {
+      "path": "windows/windows-desktop/DesktopSession.DirectHost.cs",
+      "bytes": 13872,
+      "sha256": "2a8305f773bbbee5c7c368c1057f9cbcf9dec3a21325ccc12e64bc071bb82815"
+    },
+    {
+      "path": "windows/windows-desktop/DesktopSession.Enrollment.cs",
+      "bytes": 4145,
+      "sha256": "c65cfaf4b5208d6222d174224a99856ce529689ce6c169f86ff6275f0e22f4a1"
+    },
+    {
+      "path": "windows/windows-desktop/History.cs",
+      "bytes": 21681,
+      "sha256": "554cfa722c8647b86bd4ef10bc1d7b064b675b29430e7627a88386c298773012"
+    },
+    {
+      "path": "windows/windows-desktop/MainWindow.xaml",
+      "bytes": 16874,
+      "sha256": "76eafb9097856ba5d21b060f009c5fb3ef89ab13ae4f103bdf3a58749f48d93b"
+    },
+    {
+      "path": "windows/windows-desktop/MainWindow.xaml.cs",
+      "bytes": 60430,
+      "sha256": "69b01cc71d57f6f162b7f42ed15e475dab403fb1a3906f06c92d440281fb4906"
+    },
+    {
+      "path": "windows/windows-desktop/NativeBanner.cs",
+      "bytes": 3079,
+      "sha256": "376cda1701641e926b84837a81281d343d70624dc76f8b9f18e01fc1de28dca7"
+    },
+    {
+      "path": "windows/windows-desktop/NativeClipboardPanel.cs",
+      "bytes": 14361,
+      "sha256": "352f4be5d12139d963626b6550721b15429cefb835321a0e6ee1ee6d3dec821c"
+    },
+    {
+      "path": "windows/windows-desktop/NativeDavPanel.cs",
+      "bytes": 8605,
+      "sha256": "7b9616e2179ecebe6709ea5e71e8f7b3f9d08737e68ce0e5b18cdba07c14f786"
+    },
+    {
+      "path": "windows/windows-desktop/NativeDevicePanel.cs",
+      "bytes": 17832,
+      "sha256": "ef7e606bd6c291650c7fe7b801bb0949ab8385d25777cbc3ba0655809c115c99"
+    },
+    {
+      "path": "windows/windows-desktop/NativeDirectPanel.cs",
+      "bytes": 7454,
+      "sha256": "72710ff27feaf1374b8dc006e7155fff1ebbc4f9132384b27b6e117b98e3d6cc"
+    },
+    {
+      "path": "windows/windows-desktop/NativeHlsPlayer.cs",
+      "bytes": 3135,
+      "sha256": "ed8f24211680557587e52500d6e0afa1e2e5ee784183da77aef9cdf2a07cc6e2"
+    },
+    {
+      "path": "windows/windows-desktop/NativeMediaContract.cs",
+      "bytes": 9795,
+      "sha256": "a06fe028b2b95638d75ecd0ef2855e2ebb081be7da4e10728cecdda49b1d47f0"
+    },
+    {
+      "path": "windows/windows-desktop/NativeMediaFixture.cs",
+      "bytes": 3362,
+      "sha256": "fe9059a6232dfa4a84f342f66e7da0a213076efd81eb89f56b7e40c6db536d07"
+    },
+    {
+      "path": "windows/windows-desktop/NativeMediaPanel.cs",
+      "bytes": 16612,
+      "sha256": "3ef1431da12337da945f7239bfa4be4ff7170b0ad1180434854bd1f36afbf577"
+    },
+    {
+      "path": "windows/windows-desktop/NativePanelTheme.cs",
+      "bytes": 1651,
+      "sha256": "dcda067d8b803c13e468a078a42469631b55e9f5eb652d98d3943a757b7f2072"
+    },
+    {
+      "path": "windows/windows-desktop/NativeParityFixture.cs",
+      "bytes": 3928,
+      "sha256": "6ffd5694d91bc9532dd0867ddac58a287df9248625d52c4003c42c1970a19da7"
+    },
+    {
+      "path": "windows/windows-desktop/NativeProxyApi.cs",
+      "bytes": 7931,
+      "sha256": "d4417b955f2b40ce8325a8e77cfceee5d85039ff9530d0433013f0dd4e51fdf3"
+    },
+    {
+      "path": "windows/windows-desktop/NativeProxyAuditPanel.cs",
+      "bytes": 16102,
+      "sha256": "d8ff6a824e0369d106e6e7e98d67f0549bab7b7b5b4ff8973602fb3b297286cc"
+    },
+    {
+      "path": "windows/windows-desktop/NativeProxyIngresses.cs",
+      "bytes": 2136,
+      "sha256": "8ca2464f7f6a72f980b895597292407b68cedd9e9b033c17a57c4713302a02e6"
+    },
+    {
+      "path": "windows/windows-desktop/NativeProxyIngressPanel.cs",
+      "bytes": 4611,
+      "sha256": "cb229b986d3c7aeba63ad230dc573fb7c3bb602105ad5e2136ed0faae589e49f"
+    },
+    {
+      "path": "windows/windows-desktop/NativeProxyMeter.cs",
+      "bytes": 7659,
+      "sha256": "7c249fef3675a75de7dfd384d792650edaea947160a8d35f9dce4d2d0289bc2d"
+    },
+    {
+      "path": "windows/windows-desktop/NativeProxyMeterPanel.cs",
+      "bytes": 16498,
+      "sha256": "9bb61a2307ad887d75f4714ef323b47eabc849b60301f98d447dc8229df9973c"
+    },
+    {
+      "path": "windows/windows-desktop/NativeProxyPanel.cs",
+      "bytes": 18563,
+      "sha256": "0ead0a9313c78443426fddca274422e3463a1cba2ca88e78325c9b4bb2012947"
+    },
+    {
+      "path": "windows/windows-desktop/NativeReleasePanel.cs",
+      "bytes": 3409,
+      "sha256": "8191dfc6931d7a8b10b775268b7d23472207f93c11e912bd7b1aa945a80fb7dc"
+    },
+    {
+      "path": "windows/windows-desktop/NativeResourcePanel.cs",
+      "bytes": 7588,
+      "sha256": "4fd4d30db4d01e5b8209451d1dd1d9a626d92ecfd22ff635c346e8fe16be72de"
+    },
+    {
+      "path": "windows/windows-desktop/NativeResources.cs",
+      "bytes": 4458,
+      "sha256": "ce9fc3e9c5f9104b1c400d1749eb123e77606c370556abc77af91201e8a7cf3c"
+    },
+    {
+      "path": "windows/windows-desktop/NoticeSender.cs",
+      "bytes": 7037,
+      "sha256": "db444e3db454ee2984523e22f5e25670825490dd40152659ed86a80fbff03b89"
+    },
+    {
+      "path": "windows/windows-desktop/release-notes.json",
+      "bytes": 13210,
+      "sha256": "54f1519aaa47a3ded8275a2e4e93fdbc59ad5079e8b5ae66f5d59d824b32c3ef"
+    },
+    {
+      "path": "windows/windows-desktop/ScreenNoticeSession.cs",
+      "bytes": 2860,
+      "sha256": "f17748b3dd05c08b10b0d01545cff44f1c827b9aa89bab822c21cfd5771dace7"
+    },
+    {
+      "path": "windows/windows-desktop/ServiceCatalog.cs",
+      "bytes": 3218,
+      "sha256": "33a9814a232efc4ec46626388b643bdd73881fdd5caff42abe1068b71ee36f6b"
+    },
+    {
+      "path": "windows/windows-desktop/WatchingDot.csproj",
+      "bytes": 2535,
+      "sha256": "062d1b80bb1fb10740a39d314aa8b0f8d7713821b009196a863c3187550c8966"
+    },
+    {
+      "path": "windows/windows-desktop/Direct/Direct.cs",
+      "bytes": 10334,
+      "sha256": "5122ad2d580c6a65e94fc511ced44614787878e9bfb826151e3a799ee28cfe5f"
+    },
+    {
+      "path": "windows/windows-desktop/Direct/DirectSelection.cs",
+      "bytes": 5108,
+      "sha256": "f8d681d30cc181b50ad7da6f35a5a4b051145f769654e5272f6b3a1083390194"
+    },
+    {
+      "path": "windows/windows-desktop/Direct/Lan.cs",
+      "bytes": 5041,
+      "sha256": "f57aaa1dcde147965c303bc3ce21ab0a1c14e1055761fc71aa67e8c92f58a38c"
+    },
+    {
+      "path": "windows/windows-desktop/Direct/Lease.cs",
+      "bytes": 3481,
+      "sha256": "f1f093f3cb29d9701def33724c298f76923b59eb73cd9a10a9bb11ea4bcc66da"
+    },
+    {
+      "path": "windows/windows-desktop/Direct/Responder.cs",
+      "bytes": 1717,
+      "sha256": "88c68bd2a3ead14014240819c20fbf79af7d8b419189fa752b7dd6e0a2e841b9"
+    }
+  ],
+  "status": "unbuilt source-only; not an installer or verified WinUI runtime"
+}

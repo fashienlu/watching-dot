@@ -1,0 +1,33 @@
+:root{color-scheme:light dark;--page:#f2f2f7;--group:#fff;--ink:#1c1c1e;--muted:#636366;--line:#dedee3;--blue:#0069d9;--btn:#0069d9;--focus:#007aff;--shadow:#005ec830;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif}
+@media(prefers-color-scheme:dark){:root{--page:#000;--group:#1c1c1e;--ink:#f5f5f7;--muted:#a1a1a6;--line:#3a3a3c;--blue:#64a9ff;--btn:#0069d9;--focus:#64a9ff;--shadow:#0077ff3d}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;background:var(--page);color:var(--ink)}
+main{width:min(calc(100% - 36px),420px);padding:24px 0 40px}
+header{margin-bottom:26px}
+.app-icon{width:52px;height:52px;display:grid;place-items:center;border-radius:14px;background:var(--btn);color:white;font-size:16px;font-weight:720;letter-spacing:-.06em;box-shadow:0 7px 20px var(--shadow)}
+header p{margin:17px 0 6px;font-size:.85rem;font-weight:650;color:var(--muted)}
+h1{margin:0;font-size:clamp(1.8rem,7vw,2.4rem);line-height:1.15;font-weight:730;letter-spacing:-.04em}
+.group{overflow:hidden;border-radius:16px;background:var(--group)}
+label{display:grid;grid-template-columns:4.1em minmax(0,1fr);align-items:center;min-height:58px;padding-inline:16px;position:relative;gap:8px}
+label+label::before{content:"";height:1px;background:var(--line);position:absolute;top:0;left:16px;right:0}
+label:focus-within{box-shadow:inset 0 0 0 2px var(--focus)}
+input{min-width:0;width:100%;border:0;background:transparent;color:var(--ink);font:inherit;padding:14px 0;outline:none}
+input::placeholder{color:var(--muted)}
+button{width:100%;margin-top:18px;min-height:50px;padding:10px 14px;border:0;border-radius:14px;background:var(--btn);color:#fff;font:inherit;font-weight:680;cursor:pointer}
+button:hover{filter:brightness(1.06)}button:active{filter:brightness(.88)}
+button:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.footnote{margin:12px 1px 0;font-size:.82rem;line-height:1.5;color:var(--muted)}
+@media(prefers-reduced-motion:no-preference){button{transition:filter .12s ease}}
+/* Functional controls float. The credential form remains opaque and legible. */
+:root{--glass:rgba(255,255,255,.67);--rim:rgba(66,98,175,.22);--shine:rgba(255,255,255,.9);--haze:rgba(116,163,237,.18)}
+@media(prefers-color-scheme:dark){:root{--glass:rgba(38,41,54,.76);--rim:rgba(166,186,237,.27);--shine:rgba(222,234,255,.25);--haze:rgba(58,104,202,.23)}}
+body{background:radial-gradient(ellipse 73% 45% at 85% 7%,var(--haze),transparent 72%),var(--page)}
+.identity{display:inline-flex;align-items:center;gap:11px;min-height:48px;padding:5px 15px 5px 6px;margin-bottom:16px;border:1px solid var(--rim);border-radius:999px;background:var(--glass);backdrop-filter:blur(13px) saturate(145%);-webkit-backdrop-filter:blur(13px) saturate(145%);box-shadow:inset 0 1px 0 var(--shine),0 7px 20px rgba(30,60,145,.13)}
+header .identity p{margin:0;color:var(--ink);font-weight:630}
+.app-icon{width:36px;height:36px;border-radius:50%;box-shadow:inset 0 1px 0 rgba(255,255,255,.44)}
+.group{box-shadow:0 0 0 1px var(--line)}
+button{border-radius:999px;min-height:52px;background:linear-gradient(135deg,#0078df 2%,#0064d3 55%,#005ac4 100%);border:1px solid rgba(205,228,255,.36);box-shadow:inset 0 1px 0 rgba(242,249,255,.42),0 7px 18px var(--shadow)}
+@media(prefers-contrast:more),(prefers-reduced-transparency:reduce){
+ .identity{background:var(--group);backdrop-filter:none;-webkit-backdrop-filter:none;border-color:var(--muted)}
+ button{background:var(--btn);box-shadow:none}
+}

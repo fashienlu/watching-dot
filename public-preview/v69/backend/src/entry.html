@@ -1,0 +1,17 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Watching Dot · 连接状态</title>
+<style>
+:root{color-scheme:light dark;--bg:#eff3f9;--card:#fff;--ink:#17243a;--dim:#53627b;--accent:#175bd6}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1622;--card:#192536;--ink:#edf4ff;--dim:#adbed9;--accent:#87b6ff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:660px;margin:clamp(32px,10vh,100px) auto;padding:20px}header,nav,section{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+header{font-weight:650}header i{border-radius:50%;width:15px;height:15px;background:#16a371;box-shadow:0 0 0 6px #16a37120;margin-left:6px}
+article{margin:28px 0 18px;background:var(--card);border-radius:26px;padding:clamp(22px,6vw,40px);box-shadow:0 8px 38px #20334a0b}
+h1{margin:0;letter-spacing:-.04em;font-size:30px}p,small{color:var(--dim)}section{justify-content:space-between;border-block:1px solid #8697b32f;padding:14px 0;margin:22px 0}
+a{color:var(--accent);text-decoration:none;font-weight:600}a:hover{text-decoration:underline}a:first-child{padding:12px 18px;background:#175bd6;color:white;border-radius:14px}small{display:block;margin:0 4px}
+</style>
+<main><header><i></i>Watching Dot</header>
+<article><h1>已连接到 Big</h1><p>当前使用 HTTP 直连。此页只显示连接状态。</p>
+<section><span>控制台状态采集</span><strong>{{STATE}}</strong></section>
+<nav><a href="{{SECURE}}" rel="noopener noreferrer" target="_blank">打开安全控制台 ↗</a><a href="/">刷新状态</a></nav></article>
+<small>查看设备、收发消息或管理服务时，请在 HTTPS 控制台中操作。此页不会要求输入账号、密码或密钥。</small></main></html>

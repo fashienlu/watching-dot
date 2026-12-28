@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="console-form" content="{{FORM_TOKEN}}">
+<link rel="stylesheet" href="/wd-login.css"><title>登录 · WD</title></head>
+<body><main>
+<header><div class="identity"><span class="app-icon" aria-hidden="true">WD</span><p>Watching Dot</p></div><h1>登录控制台</h1></header>
+<form method="post" action="/login">
+<input type="hidden" name="form_token" value="{{FORM_TOKEN}}">
+<div class="group">
+<label><span>账号</span><input name="username" autocomplete="username" autocapitalize="none" placeholder="WD 用户名" required></label>
+<label><span>密码</span><input name="password" type="password" autocomplete="current-password" placeholder="WD 密码" required></label>
+</div>
+<button type="submit">继续</button>
+<p class="footnote">使用你的 WD 账号和密码。</p>
+</form></main></body></html>

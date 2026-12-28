@@ -1,0 +1,6 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {parseServicePrefs,orderedServiceIds,toggleServicePin,moveService,serviceIdFromHash,serviceHash,serviceDisplayName} from './service-navigation.ts'
+test('deep links and legacy messages map to same service; invalid paths rejected',()=>{assert.equal(serviceIdFromHash('#history'),'receiver');assert.equal(serviceIdFromHash('#messages'),'receiver');assert.equal(serviceIdFromHash(serviceHash('obs-camera')),'obs-camera');assert.equal(serviceIdFromHash('#service/../foo'),undefined);assert.equal(serviceDisplayName('receiver','Flip2 推送'),'消息')})
+test('pins order reliably, new rows appended, vanished rows hidden, duplicates normalized',()=>{const p=parseServicePrefs({order:['b','b','gone'],pinned:['c','c',{},'gone']});assert.deepEqual(orderedServiceIds(['a','b','c','d'],p),['c','b','a','d']);assert.deepEqual(toggleServicePin(p,'c').pinned,['gone'])})
+test('move inside pin groups, do not cross pin boundary',()=>{let p={order:['a','b','c','d'],pinned:['a','b']};assert.equal(moveService(p,['a','b','c','d'],'b',1),p);p=moveService(p,['a','b','c','d'],'b',-1);assert.deepEqual(orderedServiceIds(['a','b','c','d'],p),['b','a','c','d']);p=moveService(p,['a','b','c','d'],'d',-1);assert.deepEqual(orderedServiceIds(['a','b','c','d'],p),['b','a','d','c'])})

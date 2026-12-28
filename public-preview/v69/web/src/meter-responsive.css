@@ -1,0 +1,75 @@
+/* Scoped to the Proxy dashboard; no global button or theme overrides. */
+section[aria-label^="Codex Proxy"] > [data-slot="tabs"] { min-inline-size:0; max-inline-size:100%; inline-size:100%; }
+section[aria-label^="Codex Proxy"] > [data-slot="tabs"] > [data-slot="tabs-list"] {
+ display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr)); gap:4px; inline-size:100%; max-inline-size:100%; block-size:auto!important; align-items:stretch; justify-content:stretch;
+}
+section[aria-label^="Codex Proxy"] > [data-slot="tabs"] > [data-slot="tabs-list"] > [data-slot="tabs-trigger"] {
+ min-inline-size:0; max-inline-size:100%; block-size:auto!important; min-block-size:44px; padding:8px 6px; white-space:normal; overflow-wrap:anywhere; line-height:1.25; text-align:center;
+}
+section[aria-label^="Codex Proxy"] > [data-slot="tabs"] > [data-slot="tabs-content"] { min-inline-size:0; max-inline-size:100%; }
+.wd-proxy-meter { container:wd-meter / inline-size; display:grid; grid-template-columns:minmax(0,1fr); gap:14px; inline-size:100%; min-inline-size:0; max-inline-size:100%; color:var(--foreground); overflow-wrap:anywhere; }
+.wd-proxy-meter *, .wd-proxy-meter *::before, .wd-proxy-meter *::after { box-sizing:border-box; }
+.wd-meter-header,.wd-meter-header-controls,.wd-meter-control-grid,.wd-meter-account-grid,.wd-meter-summary-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:10px;min-inline-size:0;align-items:end;}
+.wd-meter-header {align-items:center;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));}
+.wd-meter-heading {display:flex;align-items:center;gap:10px;min-inline-size:0;}
+.wd-meter-heading svg,.wd-meter-icon-line svg,.wd-meter-filter-group legend svg {flex:none;}
+.wd-meter-heading h2,.wd-meter-card h3 {font-weight:650;line-height:1.35;margin:0;}
+.wd-meter-heading h2 {font-size:1.04rem;}.wd-meter-heading p,.wd-meter-help {color:var(--muted-foreground);line-height:1.55;margin:0;}
+.wd-meter-header-controls {grid-template-columns:minmax(0,1fr) auto;}
+.wd-meter-control {display:grid;gap:4px;min-inline-size:0;max-inline-size:100%;align-content:start;line-height:1.35;}
+.wd-meter-control>span {font-weight:500;}
+.wd-meter-control :is(select,input),.wd-meter-button {min-inline-size:0;max-inline-size:100%;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--card);color:var(--foreground);min-block-size:44px;font:inherit;}
+.wd-meter-control :is(select,input) {inline-size:100%;}
+.wd-meter-button {display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;white-space:normal;line-height:1.3;}
+.wd-meter-button svg {flex:none;}.wd-meter-button:hover,.wd-meter-check:hover,.wd-meter-legend button:hover {background:var(--accent);}
+.wd-proxy-meter :is(button,input,select,summary):focus-visible {outline:2px solid var(--ring);outline-offset:2px;}
+.wd-meter-filters,.wd-meter-card,.wd-meter-account {border:1px solid var(--border);border-radius:12px;min-inline-size:0;max-inline-size:100%;background:var(--card);}
+.wd-meter-filters>summary {display:flex;align-items:center;justify-content:space-between;gap:8px;min-inline-size:0;padding:11px 12px;cursor:pointer;min-block-size:44px;list-style:none;font-weight:600;}
+.wd-meter-filters>summary::-webkit-details-marker {display:none;}.wd-meter-filters>summary::after {content:'⌄';flex:none;color:var(--muted-foreground);}.wd-meter-filters[open]>summary::after {content:'⌃';}
+.wd-meter-filter-summary {color:var(--muted-foreground);font-weight:400;text-align:end;line-height:1.3;}
+.wd-meter-filter-body {display:grid;gap:12px;padding:0 12px 12px;min-inline-size:0;}
+.wd-meter-filter-group {margin:0;padding:8px 0 0;border:0;border-top:1px solid var(--border);min-inline-size:0;max-inline-size:100%;}
+.wd-meter-filter-group legend {display:flex;align-items:center;gap:5px;font-weight:600;padding-inline-end:8px;}
+.wd-meter-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));gap:6px;min-inline-size:0;}
+.wd-meter-check {display:flex;align-items:center;gap:9px;padding:8px 9px;min-block-size:44px;min-inline-size:0;max-inline-size:100%;border:1px solid var(--border);border-radius:9px;cursor:pointer;line-height:1.35;}
+.wd-meter-check input {appearance:auto;inline-size:1.12rem;block-size:1.12rem;flex:0 0 1.12rem;accent-color:var(--primary);margin:0;}
+.wd-meter-check span {min-inline-size:0;max-inline-size:100%;overflow-wrap:anywhere;}.wd-meter-check:has(input:checked) {background:var(--accent);border-color:var(--ring);}
+.wd-meter-clear {justify-self:start;}.wd-meter-notice {background:var(--card);}
+.wd-meter-card {padding:clamp(10px,2cqi,16px);display:grid;grid-template-columns:minmax(0,1fr);gap:12px;}
+.wd-meter-account-grid {align-items:start;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));}
+.wd-meter-account {padding:10px;display:grid;gap:6px;}
+.wd-meter-icon-line {display:flex;align-items:flex-start;gap:6px;line-height:1.5;min-inline-size:0;}.wd-meter-icon-line svg {margin-top:2px;}
+.wd-meter-account-observations {font-size:.78rem;color:var(--muted-foreground);display:grid;gap:4px;line-height:1.4;}
+.wd-meter-summary-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,6.5rem),1fr));align-items:stretch;margin:0;}
+.wd-meter-summary-grid>div {border:1px solid var(--border);border-radius:9px;padding:8px;min-inline-size:0;}.wd-meter-summary-grid dt {font-size:.8rem;color:var(--muted-foreground);}.wd-meter-summary-grid dd {margin:2px 0 0;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.wd-meter-token-bar {display:flex;min-block-size:8px;overflow:hidden;border-radius:999px;background:var(--muted);}
+.wd-meter-chart {display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-inline-size:0;max-inline-size:100%;}
+.wd-meter-chart-canvas {inline-size:100%;block-size:258px;min-inline-size:0;max-inline-size:100%;position:relative;}
+.wd-meter-legend {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr));gap:5px;min-inline-size:0;max-inline-size:100%;}
+.wd-meter-legend button {display:flex;align-items:center;gap:6px;min-inline-size:0;max-inline-size:100%;min-block-size:44px;padding:5px 7px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--foreground);font:inherit;font-size:.8rem;line-height:1.25;cursor:pointer;text-align:start;white-space:normal;}
+.wd-meter-legend button[aria-pressed=false] {opacity:.57;}.wd-meter-legend button span:last-child {min-inline-size:0;overflow-wrap:anywhere;}
+.wd-meter-legend-swatch {inline-size:10px;block-size:10px;flex:none;border-radius:2px;background:var(--wd-series-color);}
+.wd-meter-legend-swatch[data-week=true] {border:1px dashed var(--wd-series-color);background:transparent;}
+.wd-meter-tooltip {white-space:normal;overflow-wrap:anywhere;max-inline-size:100%;line-height:1.4;}
+.wd-meter-tooltip>div+div {margin-top:5px;}.wd-meter-tooltip-title {font-weight:600;}
+@container wd-meter (max-width:360px) {.wd-meter-header-controls {grid-template-columns:minmax(0,1fr);}.wd-meter-clear {inline-size:100%;}.wd-meter-chart-canvas {block-size:268px;}.wd-meter-account-grid,.wd-meter-control-grid {grid-template-columns:minmax(0,1fr);}}
+@container wd-meter (min-width:650px) {.wd-meter-chart-canvas {block-size:300px;}.wd-meter-legend {grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));}}
+/* Subtle interaction states inspired by native shadcn control motion: no layout animation. */
+@media (prefers-reduced-motion: no-preference) {
+ .wd-meter-button,.wd-meter-check,.wd-meter-legend button {transition:background-color 140ms ease,border-color 140ms ease,opacity 140ms ease,box-shadow 140ms ease;}
+ .wd-meter-button:active,.wd-meter-legend button:active {transform:scale(.985);transition:transform 80ms ease;}
+ .wd-meter-filters[open]>.wd-meter-filter-body {animation:wd-meter-reveal 150ms ease-out both;}
+ @keyframes wd-meter-reveal {from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:translateY(0)}}
+ .wd-meter-chart-canvas {animation:wd-meter-chart-in 180ms ease-out both;}
+ @keyframes wd-meter-chart-in {from{opacity:.35}to{opacity:1}}
+}
+@media (prefers-reduced-motion: reduce) {.wd-proxy-meter * {animation:none!important;transition:none!important;scroll-behavior:auto!important;}}
+
+.wd-meter-options .wd-meter-check-wide {grid-column:1 / -1;}
+
+/* Chart chrome must remain subordinate to plotted data. */
+.wd-meter-legend button {font-size:.875rem}
+.wd-meter-legend-swatch {inline-size:16px;block-size:12px}
+.wd-meter-legend-swatch[data-week=true] {border:2px dashed var(--wd-series-color)}
+.wd-meter-chart-canvas {block-size:300px}
+@container wd-meter (min-width:650px) {.wd-meter-chart-canvas {block-size:330px}}

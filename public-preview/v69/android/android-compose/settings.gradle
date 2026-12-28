@@ -1,0 +1,4 @@
+pluginManagement { repositories { if (System.getenv('WD_MAVEN_CACHE')) maven { url = uri(System.getenv('WD_MAVEN_CACHE')) }; google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement { repositories { if (System.getenv('WD_MAVEN_CACHE')) maven { url = uri(System.getenv('WD_MAVEN_CACHE')) }; google(); mavenCentral() } }
+rootProject.name = 'WatchingDotCompose'
+include ':app'

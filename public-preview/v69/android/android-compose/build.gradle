@@ -1,0 +1,8 @@
+buildscript {
+    repositories { if (System.getenv('WD_MAVEN_CACHE')) maven { url = uri(System.getenv('WD_MAVEN_CACHE')) }; google(); mavenCentral(); gradlePluginPortal() }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.11.1'
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.21'
+        classpath 'org.jetbrains.kotlin:compose-compiler-gradle-plugin:2.1.21'
+    }
+}

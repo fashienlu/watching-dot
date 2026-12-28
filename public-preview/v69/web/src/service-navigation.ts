@@ -1,0 +1,21 @@
+export type ServicePrefs={order:string[];pinned:string[]}
+const valid=(id:unknown):id is string=>typeof id==='string'&&/^[a-z0-9][a-z0-9-]{0,79}$/.test(id)
+const unique=(v:unknown)=>Array.isArray(v)?[...new Set(v.filter(valid))].slice(0,128):[]
+export function parseServicePrefs(raw:unknown):ServicePrefs{
+ const o=raw&&typeof raw==='object'?raw as Partial<ServicePrefs>:{}
+ return {order:unique(o.order),pinned:unique(o.pinned)}
+}
+export function readServicePrefs():ServicePrefs{try{return parseServicePrefs(JSON.parse(localStorage.getItem('wd.services.preferences.v1')||'{}'))}catch{return {order:[],pinned:[]}}}
+export function orderedServiceIds(ids:string[],p:ServicePrefs){
+ const allowed=new Set(ids), base=[...new Set([...p.order.filter(id=>allowed.has(id)),...ids])]
+ const pinned=new Set(p.pinned);return [...base.filter(id=>pinned.has(id)),...base.filter(id=>!pinned.has(id))]
+}
+export function toggleServicePin(p:ServicePrefs,id:string):ServicePrefs{return {...p,pinned:p.pinned.includes(id)?p.pinned.filter(x=>x!==id):[...p.pinned,id]}}
+export function moveService(p:ServicePrefs,ids:string[],id:string,delta:-1|1):ServicePrefs{
+ const order=orderedServiceIds(ids,p),i=order.indexOf(id),j=i+delta
+ if(i<0||j<0||j>=order.length||p.pinned.includes(id)!==p.pinned.includes(order[j]))return p
+ ;[order[i],order[j]]=[order[j],order[i]];return {...p,order:[...order,...p.order.filter(x=>!ids.includes(x))]}
+}
+export function serviceIdFromHash(hash:string){if(['#chat','#messages','#history'].includes(hash))return 'receiver';const m=hash.match(/^#service\/([a-z0-9][a-z0-9-]{0,79})$/);return m?.[1]}
+export function serviceHash(id:string){return '#service/'+id}
+export const serviceDisplayName=(id:string,name:string)=>id==='receiver'?'消息':name
