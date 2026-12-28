@@ -28,8 +28,12 @@ licenses = []
 packages=dict(assets["libraries"])
 for framework in assets.get("project",{}).get("frameworks",{}).values():
     for dep in framework.get("downloadDependencies",[]):
-        version=dep["version"].strip("[]")
-        if "," in version: raise SystemExit("Unresolved runtime range")
+        raw=dep["version"]
+        version=raw.strip("[]")
+        if "," in version:
+            lo,hi=(x.strip() for x in version.split(",",1))
+            if not raw.startswith("[") or not raw.endswith("]") or lo!=hi: raise SystemExit("Unresolved runtime range: "+dep["name"]+" "+raw)
+            version=lo
         packages.setdefault(dep["name"]+"/"+version,{"type":"package","path":dep["name"].lower()+"/"+version})
 for key, meta in packages.items():
     if meta.get("type") != "package": continue
