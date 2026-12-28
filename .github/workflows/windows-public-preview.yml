@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '8.0.428'
       - name: Build public host and acquire already audited backend
         shell: pwsh
         run: |
@@ -41,7 +41,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           dotnet --info
-          dotnet publish windows/windows-desktop/WatchingDot.csproj -c Release -r win-x64 --self-contained true -p:RuntimeFrameworkVersion=8.0.34 -p:PublishTrimmed=false -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false -p:ContinuousIntegrationBuild=true '-p:PathMap=${{ github.workspace }}=/_/wd' -o "${{ runner.temp }}\wd-publish"
+          dotnet publish windows/windows-desktop/WatchingDot.csproj -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false -p:ContinuousIntegrationBuild=true '-p:PathMap=${{ github.workspace }}=/_/wd' -o "${{ runner.temp }}\wd-publish"
           if ($LASTEXITCODE) { throw 'WinUI publish failed' }
           python ci/windows-installer/package.py "${{ runner.temp }}\wd-publish" "${{ runner.temp }}\wd-payload.zip" "${{ runner.temp }}\wd-ci"
           if ($LASTEXITCODE) { throw 'Payload audit failed' }
