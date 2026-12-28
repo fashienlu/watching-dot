@@ -16,6 +16,7 @@ if missing: raise SystemExit("Missing actual WinUI publish files: " + str(missin
 for name in required:
     if name.endswith(".exe") and not pe(root/name): raise SystemExit("Non-x64 executable: " + name)
 if not any(p.endswith(".xbf") for p in present): raise SystemExit("XAML resources missing")
+if sha(root/"Microsoft.Windows.SDK.NET.dll") != "0ec371d93798852e36461c8adddbeadce0f963a04752f0b64e54fe19c1c834a7" or sha(root/"WinRT.Runtime.dll") != "bcf3a14e8712a90837fc5c0d8c8a24696af2bd7f74e9767597ec81ededfb23db": raise SystemExit("Windows SDK runtime version changed; license review required")
 if sha(root/"backend/watching-dot.exe") != "7efde7442c6ffca08195121d4ce992b992a759dd13179fc1a86be016f7d9e945": raise SystemExit("Backend changed")
 # Source is the already public v69 tag; CI does not receive any private config or denylist.
 shutil.copytree("third-party-notices", root/"notices/public-v69")
@@ -24,6 +25,7 @@ for name in ("Configure-PublicEnrollment.ps1", "README-PUBLIC.md"):
     shutil.copy2(P(__file__).with_name(name), setup/name)
 assets = json.loads(P("windows/windows-desktop/obj/project.assets.json").read_text(encoding="utf-8-sig"))
 nugets = [P(p) for p in assets["packageFolders"]]
+shutil.copytree(P(__file__).with_name("licenses"),root/"notices/windows-sdk")
 licenses = []
 packages=dict(assets["libraries"])
 for framework in assets.get("project",{}).get("frameworks",{}).values():

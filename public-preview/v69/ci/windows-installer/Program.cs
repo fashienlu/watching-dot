@@ -27,7 +27,9 @@ internal static class Program
             if (cmd == "")
             {
                 Console.WriteLine("Watching Dot Public Setup - per-user install; no automatic launch or service registration.");
-                Console.Write("Install the audited embedded package? Type INSTALL: ");
+                Console.WriteLine("Applicable runtime license terms: https://aka.ms/WinSDKLicenseURL and https://learn.microsoft.com/windows/apps/windows-app-sdk/");
+                Console.WriteLine("Full third-party terms are installed with the application under notices/. By installing you agree to applicable terms.");
+                Console.Write("To accept the terms and install the audited package, type INSTALL: ");
                 if (Console.ReadLine() != "INSTALL") return 0;
                 cmd = "--install";
             }

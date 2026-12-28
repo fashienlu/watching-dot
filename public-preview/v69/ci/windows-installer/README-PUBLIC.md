@@ -22,3 +22,7 @@ The generic Android app uses a **separate package identity** and no compiled hos
 - Rust Android ARM64 needs actual aarch64-linux-android target standard library and complete NDK, followed by path-remapped build and new exact receipt test. The old personal .so cannot be repackaged because its compiled dependency paths expose local username. Real APK build/signature/16KiB alignment and valid/wrong/revoked enrollment acceptance are pending.
 - Backend, Windows host and native public UI require actual integrated compilation; verify separate local/peer addresses, authenticated sessions, no private host/port fallback, Windows fresh install and uninstall, and certificate trust/owned-process lifecycle. Existing personal services must stay unaffected. New Web assets must be built from generic source before embedding.
 - Public preview currently intentionally disables legacy private OBS notifier, fixed archive path access, private broker/VScreen task starts, unconfigured Funnel endpoints and unregistered service commands. Owner-configurable replacements and actual end-to-end acceptance are still required before claiming feature parity.
+
+## Installer license terms
+
+The single-file EXE installs only the per-user public preview. Running --install explicitly means you accept the applicable runtime terms, available with the download and in the installed notices folder. See https://aka.ms/WinSDKLicenseURL and the Windows App SDK/.NET notices. No system service or automatic launch is created.
