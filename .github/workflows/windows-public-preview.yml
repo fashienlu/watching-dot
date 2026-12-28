@@ -1,0 +1,81 @@
+name: Windows public preview build
+on:
+  push:
+    branches: [public-preview/v69-windows-ci]
+permissions:
+  contents: read
+jobs:
+  winui:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: public-preview/v69
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build public host and acquire already audited backend
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = New-Item -ItemType Directory -Force windows/public-build/release
+          $zip = Join-Path $env:RUNNER_TEMP 'backend.zip'
+          Invoke-WebRequest 'https://github.com/l623174818/watching-dot/releases/download/public-preview-v69/WD-Public-v69-Windows-x64-backend-developer-preview.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash.ToLowerInvariant() -ne 'e7d82622a351004d8637d3ff48b88fadfa7b8bf314320e80b1e70baa42ceec0e') { throw 'Backend archive digest mismatch' }
+          Expand-Archive $zip (Join-Path $env:RUNNER_TEMP 'backend')
+          $exe = Join-Path $env:RUNNER_TEMP 'backend/watching-dot.exe'
+          if ((Get-FileHash $exe).Hash.ToLowerInvariant() -ne '7efde7442c6ffca08195121d4ce992b992a759dd13179fc1a86be016f7d9e945') { throw 'Backend executable mismatch' }
+          Copy-Item $exe $dest
+          rustc --version
+          cargo test --locked --manifest-path windows/host/Cargo.toml
+          if ($LASTEXITCODE) { throw 'Host tests failed' }
+          cargo build --locked --release --manifest-path windows/host/Cargo.toml
+          if ($LASTEXITCODE) { throw 'Host build failed' }
+          Copy-Item windows/host/target/release/wd-desktop-host.exe $dest
+      - name: Publish full WinUI desktop
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet --info
+          dotnet publish windows/windows-desktop/WatchingDot.csproj -c Release -r win-x64 --self-contained true -p:RuntimeFrameworkVersion=8.0.34 -p:PublishTrimmed=false -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false -p:ContinuousIntegrationBuild=true '-p:PathMap=${{ github.workspace }}=/_/wd' -o "${{ runner.temp }}\wd-publish"
+          if ($LASTEXITCODE) { throw 'WinUI publish failed' }
+          python ci/windows-installer/package.py "${{ runner.temp }}\wd-publish" "${{ runner.temp }}\wd-payload.zip" "${{ runner.temp }}\wd-ci"
+          if ($LASTEXITCODE) { throw 'Payload audit failed' }
+      - name: Compile and exercise installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $payload = Join-Path $env:RUNNER_TEMP 'wd-payload.zip'
+          $sha = (Get-FileHash $payload).Hash
+          dotnet publish ci/windows-installer/WatchingDotPublicSetup.csproj -c Release -r win-x64 --self-contained true -p:RuntimeFrameworkVersion=8.0.34 "-p:PayloadPath=$payload" "-p:PayloadSha256=$sha" '-p:PathMap=${{ github.workspace }}=/_/wd' -o "${{ runner.temp }}\wd-setup"
+          if ($LASTEXITCODE) { throw 'Setup publish failed' }
+          $exe = Join-Path $env:RUNNER_TEMP 'wd-setup/WatchingDotPublicSetup.exe'
+          & $exe --verify
+          if ($LASTEXITCODE) { throw 'Verify failed' }
+          & $exe --install
+          if ($LASTEXITCODE) { throw 'Install failed' }
+          $root = Join-Path $env:LOCALAPPDATA WatchingDotPublic
+          $active = Get-Content (Join-Path $root active-version.txt) -Raw
+          $installed = Join-Path $root "releases/$active/WatchingDot.exe"
+          if (!(Test-Path $installed)) { throw 'Missing installed GUI' }
+          if ((Get-FileHash $installed).Hash -ne (Get-FileHash (Join-Path $env:RUNNER_TEMP 'wd-publish/WatchingDot.exe')).Hash) { throw 'Installed GUI differs' }
+          & $exe --install
+          if ($LASTEXITCODE -eq 0) { throw 'Duplicate version unexpectedly replaced' }
+          Set-Content -LiteralPath (Join-Path $root 'data/fixture.txt') -Value 'synthetic-retain'
+          & $exe --uninstall
+          if ($LASTEXITCODE) { throw 'Uninstall failed' }
+          if (!(Test-Path (Join-Path $root 'data/fixture.txt')) -or (Test-Path $installed)) { throw 'Uninstall data ownership failure' }
+          $out = Join-Path $env:RUNNER_TEMP 'wd-ci'
+          Copy-Item $exe (Join-Path $out 'WatchingDotPublicSetup.exe')
+          Copy-Item $payload (Join-Path $out 'wd-payload.zip')
+          Get-FileHash (Join-Path $out 'WatchingDotPublicSetup.exe'),(Join-Path $out 'wd-payload.zip') | Select-Object @{n='name';e={Split-Path $_.Path -Leaf}},Hash | ConvertTo-Json | Set-Content (Join-Path $out 'SHA256.json')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-public-ci-candidate
+          path: ${{ runner.temp }}/wd-ci/
+          retention-days: 1
+          if-no-files-found: error

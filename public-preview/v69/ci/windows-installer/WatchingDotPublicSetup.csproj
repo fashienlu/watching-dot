@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>WatchingDotPublicSetup</AssemblyName>
+    <PublishTrimmed>false</PublishTrimmed>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PayloadPath)' != ''">
+    <EmbeddedResource Include="$(PayloadPath)" LogicalName="WatchingDotPublic.AuditedPayload.zip" />
+    <AssemblyMetadata Include="AuditedPayloadSha256" Value="$(PayloadSha256)" />
+  </ItemGroup>
+  <Target Name="RequireAuditedPayload" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(PayloadPath)' == '' Or !Exists('$(PayloadPath)')" Text="An actual audited WinUI payload ZIP is required; no placeholder build." />
+    <Error Condition="'$(PayloadSha256)' == ''" Text="An audited ZIP SHA-256 is required." />
+  </Target>
+</Project>
