@@ -11,7 +11,8 @@ def pe(p):
         f.seek(60); off = struct.unpack("<I",f.read(4))[0]; f.seek(off)
         return f.read(6) == b"PE\0\0\x64\x86"
 present = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
-if not required <= present: raise SystemExit("Missing actual WinUI publish files: " + str(required-present))
+missing={name for name in required if name.lower() not in {p.lower() for p in present}}
+if missing: raise SystemExit("Missing actual WinUI publish files: " + str(missing))
 for name in required:
     if name.endswith(".exe") and not pe(root/name): raise SystemExit("Non-x64 executable: " + name)
 if not any(p.endswith(".xbf") for p in present): raise SystemExit("XAML resources missing")
@@ -24,7 +25,13 @@ for name in ("Configure-PublicEnrollment.ps1", "README-PUBLIC.md"):
 assets = json.loads(P("windows/windows-desktop/obj/project.assets.json").read_text(encoding="utf-8-sig"))
 nugets = [P(p) for p in assets["packageFolders"]]
 licenses = []
-for key, meta in assets["libraries"].items():
+packages=dict(assets["libraries"])
+for framework in assets.get("project",{}).get("frameworks",{}).values():
+    for dep in framework.get("downloadDependencies",[]):
+        version=dep["version"].strip("[]")
+        if "," in version: raise SystemExit("Unresolved runtime range")
+        packages.setdefault(dep["name"]+"/"+version,{"type":"package","path":dep["name"].lower()+"/"+version})
+for key, meta in packages.items():
     if meta.get("type") != "package": continue
     path = meta["path"]; cache = next((n/path for n in nugets if (n/path).is_dir()), None)
     if cache is None: raise SystemExit("Package location not found: "+key)
