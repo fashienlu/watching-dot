@@ -6,10 +6,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: wd-public-v70-${{ github.ref }}
+  group: wd-public-v70-${{ github.ref }}-${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[android retry]') && 'android' || 'full' }}
   cancel-in-progress: true
 jobs:
   web:
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[android retry]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -65,7 +66,52 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          sdk="${ANDROID_HOME:-$RUNNER_TEMP/android-sdk}"
+          mkdir -p "$sdk"
+          if [ -x "$sdk/cmdline-tools/latest/bin/sdkmanager" ]; then
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          elif command -v sdkmanager >/dev/null; then
+            manager=$(command -v sdkmanager)
+          else
+            curl --retry 3 -fsSL 'https://dl.google.com/android/repository/repository2-1.xml' -o "$RUNNER_TEMP/android-repository.xml"
+            mapfile -t tools < <(python - "$RUNNER_TEMP/android-repository.xml" <<'PY'
+          import sys,xml.etree.ElementTree as ET,re
+          def local(e): return e.tag.rsplit("}",1)[-1]
+          root=ET.parse(sys.argv[1]).getroot()
+          pkg=next(p for p in root.iter() if local(p)=="remotePackage" and p.get("path")=="cmdline-tools;latest")
+          for a in pkg.iter():
+              if local(a)!="archive": continue
+              vals={local(x):x.text for x in a.iter() if x.text and local(x) in ("host-os","url","checksum")}
+              if vals.get("host-os")=="linux":
+                  u,c=vals["url"],vals["checksum"]
+                  assert re.fullmatch(r"commandlinetools-linux-[0-9]+_latest\.zip",u)
+                  assert re.fullmatch(r"[a-fA-F0-9]{40}|[a-fA-F0-9]{64}",c)
+                  print(u);print(c);break
+          else: raise SystemExit("No official Linux command line tool archive")
+          PY
+            )
+            [[ "${#tools[@]}" == 2 ]]
+            curl --retry 3 -fsSL "https://dl.google.com/android/repository/${tools[0]}" -o "$RUNNER_TEMP/cmdline-tools.zip"
+            if [[ "${#tools[1]}" == 64 ]]; then
+              printf '%s  %s\n' "${tools[1]}" "$RUNNER_TEMP/cmdline-tools.zip" | sha256sum --check -
+            else
+              printf '%s  %s\n' "${tools[1]}" "$RUNNER_TEMP/cmdline-tools.zip" | sha1sum --check -
+            fi
+            unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$RUNNER_TEMP/sdk-tools"
+            mkdir -p "$sdk/cmdline-tools"
+            mv "$RUNNER_TEMP/sdk-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+          set +o pipefail
+          yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+          accepted=${PIPESTATUS[1]}
+          set -o pipefail
+          [[ "$accepted" == 0 ]]
+          "$manager" --sdk_root="$sdk" --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk/ndk/28.2.13676358" >> "$GITHUB_ENV"
           url=https://services.gradle.org/distributions/gradle-8.13-bin.zip
           curl --retry 3 -fsSL "$url" -o "$RUNNER_TEMP/gradle.zip"
           expected=$(curl --retry 3 -fsSL "$url.sha256")
