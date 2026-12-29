@@ -17,7 +17,13 @@ for name in required:
     if name.endswith(".exe") and not pe(root/name): raise SystemExit("Non-x64 executable: " + name)
 if not any(p.endswith(".xbf") for p in present): raise SystemExit("XAML resources missing")
 if sha(root/"Microsoft.Windows.SDK.NET.dll") != "0ec371d93798852e36461c8adddbeadce0f963a04752f0b64e54fe19c1c834a7" or sha(root/"WinRT.Runtime.dll") != "bcf3a14e8712a90837fc5c0d8c8a24696af2bd7f74e9767597ec81ededfb23db": raise SystemExit("Windows SDK runtime version changed; license review required")
-if sha(root/"backend/watching-dot.exe") != "7efde7442c6ffca08195121d4ce992b992a759dd13179fc1a86be016f7d9e945": raise SystemExit("Backend changed")
+# Stable v69 retains its fixed digest; new CI candidates provide the rebuilt backend digest and immutable version together.
+candidate_digest = os.environ.get("WD_CANDIDATE_BACKEND_SHA")
+candidate_version = os.environ.get("WD_CANDIDATE_VERSION")
+if (candidate_digest is None) != (candidate_version is None): raise SystemExit("Incomplete candidate backend proof")
+if candidate_digest is not None and (not re.fullmatch(r"[a-f0-9]{64}", candidate_digest) or candidate_version != "0.7.46-preview"): raise SystemExit("Invalid candidate backend proof")
+expected_backend = candidate_digest or "7efde7442c6ffca08195121d4ce992b992a759dd13179fc1a86be016f7d9e945"
+if sha(root/"backend/watching-dot.exe") != expected_backend: raise SystemExit("Backend changed")
 # Source is the already public v69 tag; CI does not receive any private config or denylist.
 shutil.copytree("third-party-notices", root/"notices/public-v69")
 setup = root/"setup"; setup.mkdir()
@@ -60,7 +66,7 @@ for p in root.rglob("*"):
     if p.suffix.lower() in {".pfx",".pem",".key",".log",".pdb",".sqlite3"} or p.name.lower() in {"desktop-backend.json","mobile-peer.json","public-enrollment.json","auth.json","release-approved.txt"}: raise SystemExit("Unexpected private/config/debug artifact: "+name)
     entries.append({"path":name,"bytes":p.stat().st_size,"sha256":sha(p)})
 if len(entries)>4000 or sum(x["bytes"] for x in entries)>2*1024**3: raise SystemExit("Package too large")
-manifest={"schema":1,"product":"WatchingDotPublic","version":"0.7.45-preview","arch":"win-x64","files":sorted(entries,key=lambda x:x["path"])}
+manifest={"schema":1,"product":"WatchingDotPublic","version":candidate_version or "0.7.45-preview","arch":"win-x64","files":sorted(entries,key=lambda x:x["path"])}
 with zipfile.ZipFile(output,"x",zipfile.ZIP_DEFLATED,compresslevel=6) as z:
     z.writestr("package-manifest.json",json.dumps(manifest,indent=2))
     for e in entries: z.write(root/e["path"],"payload/"+e["path"])

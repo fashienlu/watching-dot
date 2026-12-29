@@ -1,0 +1,231 @@
+name: WD public v70 three-platform candidate
+on:
+  push:
+    branches: [candidate/wd-nav-offline-20261229]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wd-public-v70-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: public-preview/v69/web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Frozen install, TypeScript, tests and Vite
+        run: |
+          set -euo pipefail
+          npm install --global pnpm@11.24.0
+          pnpm install --frozen-lockfile
+          pnpm exec tsc --noEmit
+          pnpm test
+          pnpm exec vite build --outDir dist-candidate
+          test -f dist-candidate/index.html
+          test -f dist-candidate/assets/watchdog-icon.svg
+          grep -F 'name="console-form" content="{{FORM_TOKEN}}"' dist-candidate/index.html >/dev/null
+          grep -F 'name="wd-style-nonce" content="{{WD_STYLE_NONCE}}"' dist-candidate/index.html >/dev/null
+          (cd dist-candidate && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/web-sha256.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wd-v70-web-candidate
+          path: public-preview/v69/web/dist-candidate/
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wd-v70-web-sha256
+          path: ${{ runner.temp }}/web-sha256.txt
+          retention-days: 14
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: public-preview/v69
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android SDK and checksum-verified Gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0'
+          url=https://services.gradle.org/distributions/gradle-8.13-bin.zip
+          curl --retry 3 -fsSL "$url" -o "$RUNNER_TEMP/gradle.zip"
+          expected=$(curl --retry 3 -fsSL "$url.sha256")
+          [[ "$expected" =~ ^[a-fA-F0-9]{64}$ ]]
+          printf '%s  %s\n' "$expected" "$RUNNER_TEMP/gradle.zip" | sha256sum --check -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP/gradle"
+          echo "$RUNNER_TEMP/gradle/gradle-8.13/bin" >> "$GITHUB_PATH"
+      - name: Test and build public ARM64 Rust core
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [ -z "$ndk" ] || [ ! -d "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin" ]; then
+            ndk=$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          fi
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$bin/aarch64-linux-android24-clang"
+          rustup target add aarch64-linux-android
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/android-core-target"
+          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/wd-public/source --remap-path-prefix=$HOME/.cargo=/wd-public/cargo"
+          cargo test --locked --manifest-path android/rust-android-core/Cargo.toml
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android24-clang"
+          export RUSTFLAGS="$RUSTFLAGS -C link-arg=-Wl,-z,max-page-size=16384"
+          cargo build --release --locked --target aarch64-linux-android --manifest-path android/rust-android-core/Cargo.toml
+          mkdir -p "$RUNNER_TEMP/android-core/jniLibs/arm64-v8a"
+          so="$RUNNER_TEMP/android-core/jniLibs/arm64-v8a/libwd_android_core.so"
+          cp "$CARGO_TARGET_DIR/aarch64-linux-android/release/libwd_android_core.so" "$so"
+          python - "$so" "$bin/llvm-readelf" <<'PY'
+          import subprocess,sys
+          text=subprocess.check_output([sys.argv[2],'-lW',sys.argv[1]],text=True)
+          loads=[line.split()[-1] for line in text.splitlines() if line.strip().startswith('LOAD ')]
+          assert loads and all(int(a,16)>=0x4000 for a in loads), 'ELF LOAD alignment below 16KiB'
+          PY
+          echo "WD_ANDROID_CORE=$RUNNER_TEMP/android-core" >> "$GITHUB_ENV"
+      - name: Android tests and unsigned APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon -p android/android-compose :app:testDebugUnitTest :app:assembleRelease
+          apk=android/android-compose/app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -F "name='dev.watchingdot.wd_android.public' versionCode='70'"
+          mkdir -p "$RUNNER_TEMP/wd-v70-android"
+          cp "$apk" "$RUNNER_TEMP/wd-v70-android/WD-Public-Android-v70-UNSIGNED.apk"
+          (cd "$RUNNER_TEMP/wd-v70-android" && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wd-v70-android-unsigned-candidate
+          path: ${{ runner.temp }}/wd-v70-android/
+          retention-days: 14
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: wd-v70-android-unit-test-reports
+          path: public-preview/v69/android/android-compose/app/build/test-results/
+          retention-days: 14
+          if-no-files-found: warn
+  windows:
+    needs: web
+    runs-on: windows-2025
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: public-preview/v69
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.428'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: wd-v70-web-candidate
+          path: ${{ runner.temp }}/wd-v70-web
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: wd-v70-web-sha256
+          path: ${{ runner.temp }}/wd-v70-web-sha
+      - name: Rebuild public Rust bundle with verified Web assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = Join-Path $env:RUNNER_TEMP 'wd-v70-web'
+          $manifest = Join-Path $env:RUNNER_TEMP 'wd-v70-web-sha/web-sha256.txt'
+          $listed = @{}
+          foreach ($line in Get-Content $manifest) {
+            if ($line -notmatch '^([0-9a-f]{64})  \./(index\.html|assets/[A-Za-z0-9_.-]+)$') { throw 'Unsafe Web manifest' }
+            $name=$Matches[2]; $sha=$Matches[1]
+            if ($listed.ContainsKey($name)) { throw 'Duplicate Web manifest path' }
+            if ((Get-FileHash (Join-Path $candidate $name)).Hash.ToLowerInvariant() -ne $sha) { throw 'Web artifact checksum mismatch' }
+            $listed[$name]=$sha
+          }
+          if ($listed.Count -ne @(Get-ChildItem $candidate -File -Recurse).Count) { throw 'Unlisted Web artifact' }
+          $dest=(Resolve-Path backend/web-react).Path
+          $backend=(Resolve-Path backend).Path
+          if ($dest -ne (Join-Path $backend 'web-react')) { throw 'Unexpected bundle path' }
+          Get-ChildItem (Join-Path $dest 'assets') -File | ForEach-Object { Remove-Item -LiteralPath $_.FullName }
+          Copy-Item (Join-Path $candidate 'index.html') (Join-Path $dest 'index.html') -Force
+          Copy-Item (Join-Path $candidate 'assets/*') (Join-Path $dest 'assets') -Force
+          $env:WD_WEB_RELEASE_DIR=(Resolve-Path backend/legacy-flutter-baseline).Path
+          $env:RUSTFLAGS="--remap-path-prefix=$env:GITHUB_WORKSPACE=/_/wd"
+          cargo test --locked --release --features bundled-web --manifest-path backend/Cargo.toml
+          if ($LASTEXITCODE) { throw 'Public backend tests failed' }
+          cargo build --locked --release --features bundled-web --bin watching-dot --manifest-path backend/Cargo.toml
+          if ($LASTEXITCODE) { throw 'Public backend rebuild failed' }
+          $dest = New-Item -ItemType Directory -Force windows/public-build/release
+          $exe = (Resolve-Path backend/target/release/watching-dot.exe).Path
+          $sha=(Get-FileHash $exe).Hash.ToLowerInvariant()
+          "WD_CANDIDATE_BACKEND_SHA=$sha" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "WD_CANDIDATE_VERSION=0.7.46-preview" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          Copy-Item $exe $dest
+          cargo test --locked --manifest-path windows/host/Cargo.toml
+          if ($LASTEXITCODE) { throw 'Host tests failed' }
+          cargo build --locked --release --manifest-path windows/host/Cargo.toml
+          if ($LASTEXITCODE) { throw 'Host build failed' }
+          Copy-Item windows/host/target/release/wd-desktop-host.exe $dest
+      - name: Publish WinUI and audit candidate ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet publish windows/windows-desktop/WatchingDot.csproj -c Release -r win-x64 --self-contained true -p:PublishTrimmed=false -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false -p:ContinuousIntegrationBuild=true '-p:PathMap=${{ github.workspace }}=/_/wd' -o "$env:RUNNER_TEMP/wd-publish"
+          if ($LASTEXITCODE) { throw 'WinUI publish failed' }
+          python ci/windows-installer/package.py "$env:RUNNER_TEMP/wd-publish" "$env:RUNNER_TEMP/wd-payload.zip" "$env:RUNNER_TEMP/wd-ci"
+          if ($LASTEXITCODE) { throw 'Payload audit failed' }
+      - name: Installer verify, install, duplicate refusal, uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $payload=Join-Path $env:RUNNER_TEMP 'wd-payload.zip'
+          $sha=(Get-FileHash $payload).Hash
+          dotnet publish ci/windows-installer/WatchingDotPublicSetup.csproj -c Release -r win-x64 --self-contained true -p:RuntimeFrameworkVersion=8.0.34 "-p:PayloadPath=$payload" "-p:PayloadSha256=$sha" '-p:PathMap=${{ github.workspace }}=/_/wd' -o "$env:RUNNER_TEMP/wd-setup"
+          if ($LASTEXITCODE) { throw 'Setup publish failed' }
+          $exe=Join-Path $env:RUNNER_TEMP 'wd-setup/WatchingDotPublicSetup.exe'
+          & $exe --verify
+          if ($LASTEXITCODE) { throw 'Verify failed' }
+          & $exe --install
+          if ($LASTEXITCODE) { throw 'Install failed' }
+          $root=Join-Path $env:LOCALAPPDATA WatchingDotPublic
+          $active=Get-Content (Join-Path $root active-version.txt) -Raw
+          if ($active.Trim() -ne '0.7.46-preview') { throw 'Version mismatch' }
+          $installed=Join-Path $root "releases/$($active.Trim())/WatchingDot.exe"
+          if (!(Test-Path $installed) -or (Get-FileHash $installed).Hash -ne (Get-FileHash (Join-Path $env:RUNNER_TEMP 'wd-publish/WatchingDot.exe')).Hash) { throw 'Installed GUI mismatch' }
+          & $exe --install
+          if ($LASTEXITCODE -eq 0) { throw 'Duplicate version unexpectedly replaced' }
+          Set-Content -LiteralPath (Join-Path $root 'data/fixture.txt') -Value 'synthetic-retain'
+          & $exe --uninstall
+          if ($LASTEXITCODE) { throw 'Uninstall failed' }
+          if (!(Test-Path (Join-Path $root 'data/fixture.txt')) -or (Test-Path $installed)) { throw 'Uninstall data ownership failure' }
+          $out=Join-Path $env:RUNNER_TEMP 'wd-ci'
+          Copy-Item $exe (Join-Path $out 'WatchingDotPublicSetup.exe')
+          Copy-Item $payload (Join-Path $out 'wd-payload.zip')
+          Copy-Item backend/target/release/watching-dot.exe (Join-Path $out 'watching-dot.exe')
+          Get-FileHash (Join-Path $out 'WatchingDotPublicSetup.exe'),(Join-Path $out 'wd-payload.zip'),(Join-Path $out 'watching-dot.exe') | Select-Object @{n='name';e={Split-Path $_.Path -Leaf}},Hash | ConvertTo-Json | Set-Content (Join-Path $out 'SHA256.json')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wd-v70-windows-candidate
+          path: ${{ runner.temp }}/wd-ci/
+          retention-days: 14
+          if-no-files-found: error
+

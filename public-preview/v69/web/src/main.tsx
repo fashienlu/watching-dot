@@ -41,7 +41,7 @@ function App(){
  const [prefs,setPrefs]=useState(readServicePrefs)
  const [arranging,setArranging]=useState(false)
  useEffect(()=>{try{localStorage.setItem('wd.services.preferences.v1',JSON.stringify(prefs))}catch{}},[prefs])
- useEffect(()=>{const sync=()=>{setPage(readPage(location.hash));setSelectedService(serviceIdFromHash(location.hash))};window.addEventListener('hashchange',sync);return()=>window.removeEventListener('hashchange',sync)},[])
+ useEffect(()=>{const sync=()=>{setDrawer(false);setExpandedMedia(undefined);setPage(readPage(location.hash));setSelectedService(serviceIdFromHash(location.hash))};window.addEventListener('hashchange',sync);return()=>window.removeEventListener('hashchange',sync)},[])
  const [mode,setMode]=useState<Layout>(readLayout)
  const effective=effectiveLayout(mode,navigator.userAgent,(navigator as Navigator & {userAgentData?:{mobile:boolean}}).userAgentData?.mobile)
  const compact=effective==='mobile'
@@ -166,7 +166,7 @@ function App(){
  <SidebarContent><SidebarGroup><SidebarGroupContent><SidebarMenu>
  {links.map(({id,label,Icon})=>
   <SidebarMenuItem key={id}><SidebarMenuButton asChild isActive={navPage===id&&!selectedService}><a href={id==='devices'?'#tools':'#'+id} aria-current={navPage===id&&!selectedService?'page':undefined} onClick={e=>{e.preventDefault();navigate(id)}}><Icon aria-hidden/><span>{label}</span></a></SidebarMenuButton></SidebarMenuItem>)}
- </SidebarMenu></SidebarGroupContent></SidebarGroup><SidebarGroup><div className="wd-service-sidebar-label">服务</div><SidebarGroupContent><SidebarMenu>{ordered.map(({s})=><SidebarMenuItem key={s.id}><SidebarMenuButton asChild isActive={selectedService===s.id}><a href={serviceHash(s.id)} aria-current={selectedService===s.id?'page':undefined} onClick={e=>{e.preventDefault();openService(s.id)}}>{s.id==='receiver'?<img src="/react/assets/watchdog-icon.svg" width={18} height={18} alt=""/>:<AppstoreOutlined aria-hidden/>}<span>{name(s)}</span>{prefs.pinned.includes(s.id)&&<Pin size={14} aria-label="已置顶"/>}</a></SidebarMenuButton></SidebarMenuItem>)}</SidebarMenu></SidebarGroupContent></SidebarGroup></SidebarContent><SidebarFooter className="border-t p-4 text-xs text-muted-foreground">Big 控制台</SidebarFooter></Sidebar>}
+ </SidebarMenu></SidebarGroupContent></SidebarGroup><SidebarGroup><div className="wd-service-sidebar-label">服务</div><SidebarGroupContent><SidebarMenu>{ordered.map(({s})=><SidebarMenuItem key={s.id}><SidebarMenuButton asChild isActive={selectedService===s.id}><a href={serviceHash(s.id)} aria-current={selectedService===s.id?'page':undefined} onClick={e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0)return;e.preventDefault();openService(s.id)}}>{s.id==='receiver'?<img src="/react/assets/watchdog-icon.svg" width={18} height={18} alt=""/>:<AppstoreOutlined aria-hidden/>}<span>{name(s)}</span>{prefs.pinned.includes(s.id)&&<Pin size={14} aria-label="已置顶"/>}</a></SidebarMenuButton></SidebarMenuItem>)}</SidebarMenu></SidebarGroupContent></SidebarGroup></SidebarContent><SidebarFooter className="border-t p-4 text-xs text-muted-foreground">Big 控制台</SidebarFooter></Sidebar>}
  {(compact||narrow)&&drawer&&<button className="wd-scrim" aria-label="关闭菜单" onClick={()=>setDrawer(false)}/>}
  <SidebarInset inert={(compact||narrow)&&drawer} className="wd-page min-w-0 px-4 pt-4 md:px-6 md:pt-6">
  <header className="wd-workspace-header mb-4 flex flex-wrap items-start justify-between gap-2"><div><p className="wd-eyebrow">BIG / WATCHING DOT</p><h1 className="text-xl font-semibold tracking-tight md:text-2xl">{selectedService?(active?name(active.s):selectedService==='receiver'?'消息':'服务详情'):compact&&navPage==="services"?"服务中心":links.find(l=>l.id===navPage)?.label}</h1></div><div className="flex flex-wrap items-center gap-2">{selectedService&&<Button aria-label="返回服务中心" icon={<ArrowLeft/>} onClick={()=>navigate('services')}>返回</Button>}<Button hidden={navPage!=="services"} disabled={navPage!=="services"} className="wd-refresh" aria-label="刷新状态" title="立即刷新状态" icon={<ReloadOutlined/>} onClick={()=>setRefresh(v=>v+1)}>{null}</Button></div></header>
@@ -244,4 +244,5 @@ function ConsoleEntry(){
  </main>
 }
 createRoot(document.getElementById('root')!).render(<ConsoleEntry/>)
+
 

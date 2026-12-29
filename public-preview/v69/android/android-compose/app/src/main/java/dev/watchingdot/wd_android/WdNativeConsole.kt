@@ -1,5 +1,5 @@
 package dev.watchingdot.wd_android
-
+import androidx.compose.foundation.verticalScroll
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -342,8 +342,21 @@ private fun serviceMetric(o:JSONObject?,id:String,k:String):String{
             }
         }
     }
+    fun visitService(id:String?) {
+        if(id=="chat"){chat();return}
+        if(id!=null && id !in catalog)return
+        detail=id
+        if(id!=null)execute("读取专用功能"){readDetail(c,m,id)}
+    }
+    val drawer=rememberDrawerState(DrawerValue.Closed)
+    fun chooseService(id:String?) {
+        scope.launch { drawer.close() }
+        visitService(id)
+    }
+    @Composable fun serviceContent(){
     key(detail){
     LazyVerticalGrid(columns=GridCells.Fixed(if(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp>=720)2 else 1),modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(start=16.dp,end=16.dp,top=4.dp,bottom=inset+12.dp),verticalArrangement=Arrangement.spacedBy(12.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        if(!tools)item(span={GridItemSpan(maxLineSpan)}){ TextButton(onClick={scope.launch{drawer.open()}},modifier=Modifier.heightIn(min=48.dp)){Text("☰  服务列表")} }
         item(span={GridItemSpan(maxLineSpan)}){
             if(m.problem.isNotBlank())Text(m.problem,color=MaterialTheme.colorScheme.error)
             if(m.result.isNotBlank())Text(m.result,color=MaterialTheme.colorScheme.primary)
@@ -476,7 +489,7 @@ private fun serviceMetric(o:JSONObject?,id:String,k:String):String{
                         Column(Modifier.padding(14.dp)){
                             Row(verticalAlignment=Alignment.CenterVertically){ androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.watchingdotmobile.R.drawable.wd_launcher_foreground),null,Modifier.size(36.dp)); Spacer(Modifier.width(8.dp)); Text("消息",fontSize=18.sp,fontWeight=FontWeight.SemiBold) }
                             controls(id)
-                            OutlinedButton(onClick=chat,modifier=Modifier.fillMaxWidth()){Text("打开消息与历史通知")}
+                            OutlinedButton(onClick={visitService("chat")},modifier=Modifier.fillMaxWidth()){Text("打开消息与历史通知")}
                         }
                     }
                     return@items
@@ -502,8 +515,8 @@ private fun serviceMetric(o:JSONObject?,id:String,k:String):String{
 
                     if(!open)controls(id)
                     OutlinedButton(onClick={
-                        detail=if(open)null else id
-                        if(!open)execute("读取专用功能"){readDetail(c,m,id)}
+                        visitService(if(open)null else id)
+
                     },modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){
                         Text(if(open)"返回服务中心" else "查看详情")
                     }
@@ -686,6 +699,40 @@ private fun serviceMetric(o:JSONObject?,id:String,k:String):String{
         }
     }
 }
+    }
+    if(tools) serviceContent() else ModalNavigationDrawer(
+        drawerState=drawer,
+        gesturesEnabled=drawer.isOpen,
+        drawerContent={
+            ModalDrawerSheet {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
+                    @Composable fun destination(id:String?, title:String) {
+                        NavigationDrawerItem(
+                            selected=detail==id,
+                            label={Text(title)},
+                            badge={if(id!=null && id in pins)Text("置顶")},
+                            colors=NavigationDrawerItemDefaults.colors(
+                                selectedContainerColor=Color(0xFF0078D4),
+                                selectedTextColor=Color.White,
+                                selectedBadgeColor=Color.White
+                            ),
+                            onClick={chooseService(id)}
+                        )
+                    }
+                    destination(null,"服务中心")
+                    val services=m.status?.optJSONArray("services").objects()
+                    sorted.forEach { id ->
+                        val title=when(id){
+                            "chat" -> "消息"
+                            "receiver" -> "Flip2 推送"
+                            else -> services.firstOrNull{it.optString("id")==id}?.optString("name")?.takeIf{it.isNotBlank()} ?: labels[id] ?: id
+                        }
+                        destination(id,title)
+                    }
+                }
+            }
+        }
+    ){serviceContent()}
 }
 @Composable private fun ConsoleToolSection(title:String,content:@Composable ColumnScope.()->Unit){
     Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),color=consoleCardSurface(),border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant)){
