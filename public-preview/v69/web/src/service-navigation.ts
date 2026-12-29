@@ -14,7 +14,11 @@ export function toggleServicePin(p:ServicePrefs,id:string):ServicePrefs{return {
 export function moveService(p:ServicePrefs,ids:string[],id:string,delta:-1|1):ServicePrefs{
  const order=orderedServiceIds(ids,p),i=order.indexOf(id),j=i+delta
  if(i<0||j<0||j>=order.length||p.pinned.includes(id)!==p.pinned.includes(order[j]))return p
- ;[order[i],order[j]]=[order[j],order[i]];return {...p,order:[...order,...p.order.filter(x=>!ids.includes(x))]}
+ // Swap only the two visible neighbours. Offline and other-group slots stay put.
+ const base=[...new Set([...p.order,...ids])]
+ const a=base.indexOf(id),b=base.indexOf(order[j])
+ ;[base[a],base[b]]=[base[b],base[a]]
+ return {...p,order:base}
 }
 export function serviceIdFromHash(hash:string){if(['#chat','#messages','#history'].includes(hash))return 'receiver';const m=hash.match(/^#service\/([a-z0-9][a-z0-9-]{0,79})$/);return m?.[1]}
 export function serviceHash(id:string){return '#service/'+id}

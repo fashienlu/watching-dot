@@ -1,0 +1,27 @@
+name: WD public navigation candidate
+on:
+  push:
+    branches: [candidate/wd-nav-offline-20261229]
+permissions:
+  contents: read
+jobs:
+  navigation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /public-preview/v69/web/src/service-navigation.ts
+            /public-preview/v69/web/src/service-navigation.test.ts
+      - name: Exercise synthetic service catalog
+        working-directory: public-preview/v69/web/src
+        run: node --experimental-strip-types --test --test-reporter=tap service-navigation.test.ts > "$RUNNER_TEMP/navigation.tap" && cat "$RUNNER_TEMP/navigation.tap"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: navigation-test-report
+          path: ${{ runner.temp }}/navigation.tap
+          retention-days: 1
+          if-no-files-found: error
