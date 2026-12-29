@@ -6,21 +6,21 @@
 
 [功能规范](docs/FUNCTIONAL-REQUIREMENTS.md) · [前端规范](docs/FRONTEND-DESIGN.md) · [全部文档](docs/README.md) · [示例预览](docs/examples/README.md)
 
-## 下载公版预览（v69）
+## 下载公版预览（v70）
 
-[GitHub Releases：Android · Web · Windows](https://github.com/fashienlu/watching-dot/releases/tag/public-preview-v69)
+[GitHub Releases：Android · Web · Windows](https://github.com/fashienlu/watching-dot/releases/tag/public-preview-v70)
 
 | 平台 | 下载 |
 | --- | --- |
-| Android | [独立签名 APK](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v69/WD-Public-Android-v69-0.7.45-preview-SIGNED.apk) · [许可材料](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v69/WD-Public-Android-v69-with-notices.zip) |
-| Web | [React 构建 ZIP](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v69/WD-Public-v69-React-Web-build-preview.zip) |
-| Windows x64 | [安装 EXE](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v69/WD-Public-v69-Windows-x64-Setup-preview.exe) · [运行库许可](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v69/WD-Public-v69-Windows-runtime-notices.zip) |
+| Android | [独立同签 APK](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v70/WD-Public-Android-v70-0.7.46-preview-SIGNED.apk) · [许可材料](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v70/WD-Public-Android-v70-with-notices.zip) |
+| Web | [React 构建 ZIP](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v70/WD-Public-v70-React-Web-build-preview.zip) |
+| Windows x64 | [安装 EXE](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v70/WD-Public-v70-Windows-x64-Setup-preview.exe) · [运行库许可](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v70/WD-Public-v70-Windows-runtime-notices.zip) · [后端开发者预览](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v70/WD-Public-v70-Windows-x64-backend-developer-preview.zip) |
 
-[SHA256SUMS](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v69/SHA256SUMS.txt) · [制品与来源清单](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v69/RELEASE-MANIFEST.json)
+[SHA256SUMS](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v70/SHA256SUMS.txt) · [制品与来源清单](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v70/RELEASE-MANIFEST.json) · [全部三方许可](https://github.com/fashienlu/watching-dot/releases/download/public-preview-v70/WD-Public-v70-Third-Party-Notices.zip)
 
-Android/Web 与 Windows 后端对应 [v69 标签](https://github.com/fashienlu/watching-dot/tree/public-preview-v69/public-preview/v69)，完整 Windows 安装器对应 [95ac08f 源码](https://github.com/fashienlu/watching-dot/tree/95ac08ff0edbaa884d0fe25e6a76ea03fd52991b/public-preview/v69)（基于原标签补齐 WinUI 编译、安装器及许可）。
+同一应用源码对应 [v70 标签](https://github.com/fashienlu/watching-dot/tree/public-preview-v70/public-preview/v69)；Web 与 Windows 云构建对应 [63a0834](https://github.com/fashienlu/watching-dot/tree/63a0834033a19c141a216398a6491383bc321a40/public-preview/v69)，Android 重试仅补充 CI 环境、未改变应用源码。详见 [Web / Windows CI](https://github.com/fashienlu/watching-dot/actions/runs/52491335955) 和 [Android CI](https://github.com/fashienlu/watching-dot/actions/runs/52491680850)。
 
-这是独立通用预发布：Android 已独立安装验收，Web 构建与测试通过，Windows 安装器已经实际 Windows 编译、安装/卸载测试；Windows GUI 交互、实际跨设备配对、Android 后台剪贴板、CopyBox 互操作尚未验收。Windows EXE 未做 Authenticode 签名；需自有已登记后台，不能直接替换个人生产版。发布页包含完整验证与许可说明。
+这是独立通用预发布：Web 103 项测试通过；Android 137 项单元测试通过、1 项跳过，并通过公版同签与 16 KiB 对齐；Windows 后端、宿主、原生 WinUI、安装器校验、安装与卸载测试通过。v70 的真机 GUI 交互、跨设备正式配对、Android 后台剪贴板和 CopyBox 互操作尚未验收。Windows EXE 未做 Authenticode 签名；需自有已登记后台，不能直接替换个人生产版。发布页包含完整验证与许可说明。
 
 ## 产品范围
 

@@ -1,5 +1,14 @@
 # 更新日志
 
+## 公版预览 v70（0.7.46）— 2026-12-29
+
+[下载与完整验证清单](https://github.com/fashienlu/watching-dot/releases/tag/public-preview-v70)
+
+- 服务首页详情与侧边栏独立入口统一，支持深链接及刷新恢复；录像回放支持日期、起止时段和半小时格。
+- Android code 70（0.7.46-public-preview）沿用 v69 公版签名；Windows 安装器包含重建的 Rust 后端与 WinUI 原生桌面。
+- Web 103/103 测试、Android 单元测试 137 通过/1 跳过并通过 16 KiB 对齐和 V2/V3 同签；Windows 后端 81 通过/7 忽略、宿主 9/9、1192 文件安装器校验/安装/重复拒绝/卸载数据保留均通过。
+- 九项公开发布资产均核对 SHA-256 并通过匿名下载入口 HTTP 200 验证。公版 v70 真机 GUI 与正式配对仍待验收；Windows EXE 未作 Authenticode 签名。个人部署版不在公开包内。
+
 ## v33.24（Web / Windows） · Android 0.7.43（67） — 2026-12-28
 
 ### 更新内容
