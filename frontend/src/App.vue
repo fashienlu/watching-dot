@@ -4,6 +4,7 @@ import {computed,ref,shallowRef,onMounted,onBeforeUnmount,defineAsyncComponent} 
 import zhCn from 'element-plus/es/locale/lang/zh-cn';
 import {ArrowUp,Bell,CircleCheck,Clock,Connection,FolderOpened,Grid,Link,Lock,Monitor,RefreshRight,Search,Iphone,SwitchButton,User,VideoCamera,Warning} from '@element-plus/icons-vue';
 import ServiceUnit from './ServiceUnit.vue';
+import {projectWebDav} from './webdav-manager.mjs';
 import AppearanceMenu from './AppearanceMenu.vue';
 const ServiceDetailDrawer=defineAsyncComponent(()=>import('./ServiceDetailDrawer.vue'));
 const ResourcesChart=defineAsyncComponent(()=>import('./ResourcesChart.vue'));
@@ -35,16 +36,7 @@ const types=[['healthy','正常'],['offline','未运行'],['degraded','功能未
 const tag=s=>s==='healthy'||['action_start','action_restart'].includes(s)?'success':s==='offline'||s==='action_error'?'danger':s==='degraded'||s==='unknown'?'warning':'info';
 const issue=s=>!['healthy','stopped'].includes(s.status);
 // Presentation only. Preserve the original IDs for actions, resource readings and history.
-const overviewRows=computed(()=>{
- const endpoints=rows.value.filter(r=>r.id==='webdav-c'||r.id==='webdav-d')
- if(!endpoints.length)return rows.value
- const up=endpoints.filter(r=>r.status==='healthy').length
- const missing=endpoints.length!==2
- const status=missing?'unknown':up===2?'healthy':endpoints.every(r=>r.status==='stopped')?'stopped':up?'degraded':'offline'
- const label=missing?'状态不全':up===2?'正常':status==='stopped'?'已停止':up?'部分运行':'需留意'
- const dav={id:'webdav-group',name:'WebDAV 网盘',status,label,drives:endpoints.slice().sort((x,y)=>x.id.localeCompare(y.id)),detail:endpoints.map(d=>d.name+' '+d.detail+' '+(d.id==='webdav-c'?'C盘 C:\\ 18443':'D盘 D:\\ 18444')).join(' ')}
- return [...rows.value.filter(r=>!endpoints.includes(r)).map(r=>endpoints.some(d=>d.id===r.parentId)?{...r,parentId:dav.id}:r),dav]
-})
+const overviewRows=computed(()=>projectWebDav(rows.value));
 const stats=computed(()=>[{label:'纳管项目',value:overviewRows.value.length,Icon:Grid,tone:'blue'},{label:'运行正常',value:overviewRows.value.filter(x=>x.status==='healthy').length,Icon:CircleCheck,tone:'green'},{label:'需留意',value:overviewRows.value.filter(issue).length,Icon:Warning,tone:'orange'}]);
 const byId=computed(()=>new Map(rows.value.map(s=>[s.id,s])));
 const tree=computed(()=>{

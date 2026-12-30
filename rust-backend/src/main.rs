@@ -167,7 +167,11 @@ async fn asset(State(a):State<Shared>,RoutePath(name):RoutePath<String>)->Respon
 }
 async fn snapshot(State(a):State<Shared>,h:HeaderMap)->Response{
     if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
-    let mut state=a.snapshot.read().await.clone();state["operation"]=a.ops.current().await;state["controls"]=json!(a.ops.allowed()); if zte_native::enabled(&a.root) { if let Some(rows)=state["services"].as_array_mut(){if let Some(row)=rows.iter_mut().find(|r|r["id"]=="obs-camera"){row["mode"]=json!("zte-native");}} if let Some(ids)=state["controls"].as_array_mut(){ids.retain(|id|id!="obs-camera"&&id!="relay");} } Json(state).into_response()
+    let mut state=a.snapshot.read().await.clone();state["operation"]=a.ops.current().await;state["controls"]=json!(a.ops.allowed());
+    let adapter_ready=!a.ops.windows_enabled() || a.root.join("service-task.ps1").is_file();
+    let manager=webdav_manager::management_row(&state,a.ops.enabled(),adapter_ready);
+    if let Some(rows)=state["services"].as_array_mut(){rows.push(manager);}
+     if zte_native::enabled(&a.root) { if let Some(rows)=state["services"].as_array_mut(){if let Some(row)=rows.iter_mut().find(|r|r["id"]=="obs-camera"){row["mode"]=json!("zte-native");}} if let Some(ids)=state["controls"].as_array_mut(){ids.retain(|id|id!="obs-camera"&&id!="relay");} } Json(state).into_response()
 }
 async fn unported(State(a):State<Shared>,h:HeaderMap)->Response{
     if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
@@ -189,7 +193,7 @@ fn validate(c:&Catalog)->bool{
     if c.services.len()>100{return false}
     let mut by=HashMap::new();
     for s in &c.services {
-        if !valid_id(&s.id)||s.name.trim().is_empty()||s.name.chars().count()>64||by.insert(&s.id,s).is_some(){return false}
+        if s.id=="webdav-manager"||!valid_id(&s.id)||s.name.trim().is_empty()||s.name.chars().count()>64||by.insert(&s.id,s).is_some(){return false}
         if fixed(&s.id).is_none()&&!resident::registered(&s.id)&&s.id!="obs-notifier"&&!s.port.is_some_and(|p|p>=1024&&p!=PORT&&p!=18446){return false}
     }
     for s in &c.services {
@@ -356,3 +360,5 @@ mod tests{
     #[test]fn rejects_wrong_host_and_origin(){let mut h=HeaderMap::new();h.insert(header::HOST,axum::http::HeaderValue::from_static("127.0.0.1:19446"));
         assert!(host_allowed(&h));h.insert(header::ORIGIN,axum::http::HeaderValue::from_static("null"));assert!(!same_origin(&h));h.insert("sec-fetch-site",axum::http::HeaderValue::from_static("same-origin"));assert!(same_origin(&h));h.insert("sec-fetch-site",axum::http::HeaderValue::from_static("cross-site"));assert!(!same_origin(&h));h.insert(header::HOST,axum::http::HeaderValue::from_static("example.com:19446"));assert!(!host_allowed(&h));}
 }
+
+mod webdav_manager;

@@ -1,5 +1,10 @@
 # 更新日志
 
+## WebDAV management status (source fix) — 2026-12-31
+
+- Separate WebDAV management health from endpoint lifecycle. Zero active endpoints is a normal state; each endpoint independently reports its state. Missing management prerequisites and unreadable catalogs are reported separately.
+- The dashboard does not infer management failure from disabled endpoints. Regression tests cover empty, stopped, mixed, and active endpoint lists.
+
 ## 公版预览 v70（0.7.46）— 2026-12-29
 
 [下载与完整验证清单](https://github.com/fashienlu/watching-dot/releases/tag/public-preview-v70)

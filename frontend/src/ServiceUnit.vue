@@ -13,10 +13,10 @@ const Icon=computed(()=>({'webdav-c':FolderOpened,'webdav-d':FolderOpened,receiv
 const tone=computed(()=>({healthy:'success',offline:'danger',degraded:'warning',unknown:'warning'})[props.node.status]||'info');
 </script>
 <template>
- <details v-if="node.drives" class="service-unit dav-group" aria-label="WebDAV 网盘">
+ <details v-if="node.drives" class="service-unit dav-group" aria-label="WebDAV 管理">
   <summary class="service-front">
    <span class="service-heading">
-    <span class="service-name"><el-icon :size="19"><FolderOpened/></el-icon><strong>WebDAV 网盘</strong></span>
+    <span class="service-name"><el-icon :size="19"><FolderOpened/></el-icon><strong>{{node.name}}</strong></span>
     <el-tag :type="tone" round effect="light"><span :class="['state-dot',tone]" aria-hidden="true"></span>{{node.label}}</el-tag>
    </span>
    <span class="service-description">{{node.drives.map(d=>(d.id==='webdav-c'?'C':'D')+' 盘 · '+d.label).join('　')}}　查看盘符</span>
