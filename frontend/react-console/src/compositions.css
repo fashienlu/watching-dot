@@ -1,0 +1,48 @@
+.ios-grid,.ios-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:16px;align-items:start}
+.ios-grid>.full,.ios-metrics{grid-column:1/-1}
+.ios-metrics{grid-template-columns:repeat(3,minmax(0,1fr));margin:0}
+.ios-panel,.ios-metrics>div,.ios-grid>details{min-width:0;border:1px solid var(--hair);border-radius:20px;padding:18px;background:var(--panel);box-shadow:0 3px 12px #00000005;overflow-wrap:anywhere}
+.ios-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;font-size:14px}
+.ios-panel h2,.dm37 h2{font-size:17px;font-weight:700;line-height:1.3}
+.ios-panel h3{font-weight:600}
+.ios-metrics small,.ios-device small,.ios-panel p{display:block;color:var(--quiet);font-size:12px;line-height:1.6}
+.ios-metrics strong{display:block;font-size:21px;margin-top:6px}
+.ios-line,.ios-device,.ios-links{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.ios-links{justify-content:flex-start}
+.ios-line,.ios-device,.ios-links>*{padding:10px 12px;border-radius:14px;background:var(--soft);min-height:44px;text-align:left}
+.ios-panel [aria-pressed=true]{color:var(--tint);background:color-mix(in srgb,var(--tint) 9%,var(--panel))}
+.ios-panel .wd36,.ios-panel .proto{margin:0;min-height:0}
+.ios-panel .wd36{container:widget / inline-size}
+.ios-panel .proto{overflow:auto}
+.ios-panel .wd36 .row{gap:6px}
+.ios-panel summary,.ios-grid summary,.wd-service-column summary{cursor:pointer;min-height:44px;padding-block:10px}
+.ios-panel a:not(.button){color:var(--tint)}
+.device-desk{grid-template-columns:minmax(235px,1fr) minmax(0,2fr)}
+.wd-console .wd-page .dm37{background:none;border:0;padding:0}
+.wd-console .dm37 .dmline{gap:8px}
+.wd-console .wd36 .ws-trend>.row:first-child{width:auto;margin-left:auto;order:1}
+.wd-console .wd36 .ws-trend>.row:first-child>span{display:none}
+.wd-console .wd36 .ws-trend svg{margin-top:4px}
+@media(max-width:800px){
+ .ios-grid{grid-template-columns:minmax(0,1fr);gap:12px}
+ .ios-panel,.ios-metrics>div{padding:14px}
+ .ios-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .ios-panel h2{font-size:16px}
+ .ios-metrics strong{font-size:18px}
+}
+.wd-console .ws-actions .ios-primary{background:var(--tint);color:var(--paper);border-radius:12px;font-size:14px;font-weight:600}
+.wd-console .wd-page .wd-service-workspace .dm37{padding:0;border:none;background:none}
+.wd-console .ios-panel [aria-label="WebDAV 共享目录"] summary{color:var(--tint)}
+.wd-console .ios-panel [aria-label="目录操作"]{gap:6px}
+.wd-console .ios-panel [aria-label="目录操作"] button{border-radius:14px;border-color:var(--hair)}
+.ios-grid .ws-strip{grid-template-columns:repeat(4,minmax(0,1fr))}
+.ios-grid .ws-strip small{color:var(--quiet)}
+.ios-grid[data-section="#resources"] .ios-metrics strong{font-size:28px}
+.ios-grid[data-section="#resources"] .ios-metrics>div{min-height:110px}
+.ios-grid .wd36 .ws-trend{min-width:0}
+@media(max-width:640px){
+ .ios-grid .ws-strip{grid-template-columns:1fr 1fr}
+ .ios-grid[data-section="#resources"] .ios-metrics,.dm37 .ios-metrics{grid-template-columns:1fr}
+ .ios-grid .ws-strip a:nth-child(odd){border-left:0}
+ .ios-grid .ws-strip a:nth-child(n+3){border-top:1px solid var(--hair)}
+}

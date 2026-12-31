@@ -27,7 +27,7 @@ async function trends(signal:AbortSignal){
    const r=await consoleFetch('/api/resources/history?metric='+metric+'&minutes=15',{signal,cache:'no-store'})
    if(!r.ok)throw Error()
    const points=parseHistory(await r.json()).points
-   return {values:points.map(p=>p.v['system:main']),at:points.at(-1)?.t}
+   return {times:points.map(p=>p.t),values:points.map(p=>p.v['system:main']),at:points.at(-1)?.t}
   }catch{return null}
  }))
  return results

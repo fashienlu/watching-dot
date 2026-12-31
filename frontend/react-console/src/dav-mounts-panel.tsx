@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom'
 import React,{useCallback,useEffect,useRef,useState} from 'react'
 import {Alert,Button,Empty,Form,Input,List,Modal,Popconfirm,Space,Spin,Tag,Typography} from './shadcn-controls'
 import {changeMount,changeMountAuth,mountDownload,openMount,readMounts,type Directory,type Mount,type MountOp,type MountSnapshot} from './dav-mounts'
@@ -46,23 +47,24 @@ export default function DavMounts({blocked}:{blocked:boolean}){
  if(phase==='unsupported')return <Alert type="info" message="此后端未提供共享目录管理接口。"/>
  if(phase==='loading')return <Spin size="small"/>
  if(data?.directoryPolicyReady===false)return <section aria-label="WebDAV 共享目录">
-  <Typography.Title level={5}>共享目录</Typography.Title>
+
   <Alert type="info" showIcon message="未配置可添加的目录" description="先在 Big 上指定允许共享的目录。"/>
  </section>
  return <section aria-label="WebDAV 共享目录">
-  <Typography.Title level={5}>共享目录</Typography.Title>
+
   {error&&<Alert type="warning" showIcon message={error} />}
   {notice&&<Typography.Paragraph role="status">{notice}</Typography.Paragraph>}
   {phase==='error'?<Button onClick={()=>void refresh()}>重新读取</Button>:<>
    {!data?.transportReady&&<Typography.Paragraph type="secondary">可登记获准目录；实际共享尚未接通。</Typography.Paragraph>}
-   <Form layout="vertical" onFinish={()=>void apply('register',path)}>
+   {document.getElementById('share-actions')&&createPortal(<button className="ios-primary" disabled={blocked||pending} onClick={()=>{const form=document.querySelector<HTMLDetailsElement>('#add-share');if(form){form.open=true;form.scrollIntoView({block:'center'});form.querySelector('input')?.focus()}}}>＋ 添加挂载</button>,document.getElementById('share-actions')!)}
+   <details id="add-share"><summary>登记目录</summary><Form layout="vertical" onFinish={()=>void apply('register',path)}>
     <Form.Item label="Big 上的目录" htmlFor="wd-extra-folder" extra="只可登记 Big 已批准的目录。">
-     <Input id="wd-extra-folder" value={path} placeholder={'例如 D:\\Backups'} maxLength={2048} onChange={e=>setPath(e.target.value)}/>
+     <Input id="wd-extra-folder" value={path} placeholder={'例如 D:\\ConfigBackups'} maxLength={2048} onChange={e=>setPath(e.target.value)}/>
     </Form.Item>
     <Button htmlType="submit" type="primary" disabled={blocked||!path.trim()} loading={pending}>添加路径</Button>
-   </Form>
+   </Form></details>
    <List size="small" dataSource={data?.mounts??[]} locale={{emptyText:<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="尚未登记共享目录"/>}} renderItem={mount=><List.Item key={mount.id}>
-    <Space wrap><Typography.Text style={{overflowWrap:'anywhere'}}>{mount.path}</Typography.Text><Tag>{mount.state==='fault'?'挂载故障':mount.state==='unverified'?'身份未确认':mount.sharing?'共享中':!data?.transportReady?'仅登记':mount.workerReady===undefined?'状态未确认':'未共享'}</Tag>
+    <Space wrap><strong>{mount.path.split(/[\\/]/).pop()}</strong><Typography.Text style={{overflowWrap:'anywhere'}}>{mount.path}</Typography.Text><Tag>{mount.state==='fault'?'挂载故障':mount.state==='unverified'?'身份未确认':mount.sharing?'共享中':!data?.transportReady?'仅登记':mount.workerReady===undefined?'状态未确认':'未共享'}</Tag>
      {mount.authMode&&<Tag>{mount.authMode==='windows'?'Windows 账户':mount.authMode==='override'?'独立账户':'认证方式未确认'}</Tag>}
      {mount.url&&<div style={{maxWidth:'100%',overflowWrap:'anywhere'}}><Typography.Text>私网 HTTPS 地址：</Typography.Text><Input aria-label="WebDAV 私网地址" readOnly value={mount.url} onFocus={e=>e.currentTarget.select()}/><Typography.Paragraph type="secondary">复制到备份软件，使用此目录所选账户登录。</Typography.Paragraph></div>}
      {data?.transportReady&&data.controlsReady&&mount.workerReady!==undefined&&<Space wrap aria-label="目录操作">

@@ -211,7 +211,7 @@ export default function CodexProxyPanel(){
    {key:'keys',label:'Key 与用量额度',children:<Space direction="vertical" style={{width:'100%'}}>
     <div className="flex flex-wrap items-center justify-between gap-2"><Typography.Text strong>Key 与额度</Typography.Text><Button size="small" aria-label="创建 Key" title="创建 Key" disabled={!authorized||!status||busy||!!error} onClick={()=>{setCreating(v=>!v);setLabel('')}}><Plus size={18}/></Button></div>
 
-    {!localAdmin&&<Alert type="warning" message={<span>当前地址不能验证 Key 原值查看权限。请使用 Big 本机 HTTPS 或 {verifiedKeyUrl?<a href={verifiedKeyUrl} className="underline" target="_blank" rel="noopener noreferrer">已配置的 Tailscale HTTPS 控制台</a>:<span>已授权的本机 HTTPS 控制台</span>} 查看/复制。</span>}/>}
+    {!localAdmin&&<Alert type="warning" message={<span>当前地址不能验证 Key 原值查看权限。请使用 Big 本机 HTTPS 或 <a href={verifiedKeyUrl} className="underline" target="_blank" rel="noopener noreferrer">本人 Tailscale HTTPS 控制台</a> 查看/复制。</span>}/>}
     {secretNotice&&<span role="status">{secretNotice}</span>}
     {status&&!status.persisted&&<Alert type="warning" message="统计未确认保存。"/>}
     {creating&&<div className="flex flex-wrap items-center gap-2 rounded-lg border p-2"><Input autoFocus aria-label="Key 名称" placeholder="输入 Key 名称" maxLength={64} style={{maxWidth:220}} value={label} onChange={e=>setLabel(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&label.trim()&&!busy)void mutate('/create-key',{label:label.trim()})}}/><Button type="primary" disabled={!authorized||!status||!label.trim()||!!error} loading={busy} onClick={()=>void mutate('/create-key',{label:label.trim()})}>创建</Button><Button onClick={()=>setCreating(false)}>取消</Button></div>}

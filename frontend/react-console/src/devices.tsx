@@ -22,7 +22,7 @@ export default function Devices(){
   const target=location.hash.split('/')[1]
   const node=target==='clipboard'||target==='direct'?document.querySelector<HTMLElement>(target==='clipboard'?'section[aria-label="剪贴板"]':'section[aria-label="文件直传"]'):
    target==='screen'?document.getElementById('wd-screen-flip'):document.getElementById('wd-device-'+target)
-  if(node){node.tabIndex=-1;node.focus();node.scrollIntoView({block:'center'})}
+  if(node){node.tabIndex=-1;node.focus({preventScroll:true});node.scrollIntoView({block:'start',behavior:'instant'})}
   }
   focusTarget()
   window.addEventListener('hashchange',focusTarget)

@@ -254,15 +254,15 @@ export const catalog=[
  {id:37,title:"自动化",w:2,h:2,group:"事件、提醒与辅助操作"}
 ]
 
-export type Slot={id:number,w:number,hidden:boolean}
+export type Slot={id:number,w:number,height?:number,hidden:boolean}
 export const slot=(id:number):Slot=>({id,w:catalog[id-1].w,hidden:false})
 export const defaults=()=>[1,7,19,35].map(slot)
-export function restore(raw:string|null){
+export function restore(raw:string|null,fallback:()=>Slot[]=defaults){
  try{
   const list=JSON.parse(raw??'null')
-  if(Array.isArray(list)&&new Set(list.map(i=>i.id)).size===list.length&&list.every(i=>Number.isInteger(i.id)&&catalog[i.id-1]&&[1,2,3,4].includes(i.w)&&typeof i.hidden==='boolean'))return list as Slot[]
+  if(Array.isArray(list)&&new Set(list.map(i=>i.id)).size===list.length&&list.every(i=>Number.isInteger(i.id)&&catalog[i.id-1]&&[1,2,3,4].includes(i.w)&&typeof i.hidden==='boolean'&&(i.height===undefined||Number.isInteger(i.height)&&i.height>=160&&i.height<=960)))return list as Slot[]
  }catch{}
- return defaults()
+ return fallback()
 }
 export function move(list:Slot[],from:number,to:number){
  if(from<0||to<0||from>=list.length||to>=list.length)return list
@@ -270,3 +270,7 @@ export function move(list:Slot[],from:number,to:number){
  next.splice(to,0,...next.splice(from,1))
  return next
 }
+
+
+export const presets:Record<string,number[]>={'日常':[8,9,2,17,19,31,37,25,34],'开发':[8,9,11,10,25,26,37,28],'手机':[2,17,13,15,6,12,32,30,34]}
+export const layoutFor=(ids:number[])=>ids.map(id=>({...slot(id),w:id===8?3:[3,5,11,13,18,26,28,33,34,37].includes(id)?2:1}))

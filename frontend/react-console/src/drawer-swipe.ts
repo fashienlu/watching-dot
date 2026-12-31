@@ -1,7 +1,7 @@
 import {useEffect} from 'react'
 
 function eligible(node:Element|null){
- if(!node?.closest('.wd-page,.wd-sidebar,.wd-scrim')||node.closest('button:not(.wd-scrim),a,input,textarea,select,video,canvas,[draggable=true],[contenteditable],[role=slider],[role=tablist],[aria-roledescription=carousel],[data-embla],[role=img],table'))return false
+ if(!node?.closest('.wd-page,.wd-sidebar,.wd-scrim')||node.closest('button:not(.wd-scrim),a,input,textarea,select,video,canvas,.ws-trend,.ws-tabs,[draggable=true],[contenteditable],[role=slider],[role=tablist],[aria-roledescription=carousel],[data-embla],[role=img],table'))return false
  for(let el:Element|null=node;el&&el!==document.body;el=el.parentElement){
   if(el.scrollWidth>el.clientWidth+2&&/auto|scroll/.test(getComputedStyle(el).overflowX))return false
  }

@@ -1,3 +1,4 @@
+import {Composition,DeviceDesk,Panel} from './compositions'
 import {ServiceLog} from './service-log'
 import {Tooltip,TooltipContent,TooltipTrigger} from './components/ui/tooltip'
 /// <reference types="vite/client" />
@@ -29,6 +30,10 @@ import PhoneArchive from './phone-archive'
 import Messages,{WindowsBannerSetting} from './messages'
 const Resources=lazy(()=>import('./resources'))
 import {Dotmail} from './dotmail'
+import {tabs,groups,serviceIcons,panels,Summary,initialPreset,Finder} from './workspace'
+import {catalog} from './widgets'
+import {AdbInventory} from './adb-inventory'
+import './parity.css'
 const CodexProxyPanel=lazy(()=>import('./codex-proxy'))
 const DavMounts=lazy(()=>import('./dav-mounts-panel'))
 
@@ -43,13 +48,16 @@ function ServiceState({service}:{service:Service}){
 }
 function App(){
  const [page,setPage]=useState(()=>readPage(location.hash))
+ const [route,setRoute]=useState(()=>location.hash)
+ const [preset,setPreset]=useState(initialPreset)
+ function choose(k:string){setPreset(k);try{localStorage.setItem('wd.preset',k)}catch{}}
  const [selectedService,setSelectedService]=useState(()=>serviceIdFromHash(location.hash))
  const [prefs,setPrefs]=useState(readServicePrefs)
  const [full,setFull]=useState(false)
  const [arranging,setArranging]=useState(false)
  const [unsaved,setUnsaved]=useState(false)
  useEffect(()=>{try{localStorage.setItem('wd.services.preferences.v1',JSON.stringify(prefs));setUnsaved(false)}catch{setUnsaved(true)}},[prefs])
- useEffect(()=>{const sync=()=>{if(!location.hash.startsWith('#tools/'))window.scrollTo(0,0);setDrawer(false);setArranging(false);setExpandedMedia(undefined);setPage(readPage(location.hash));setSelectedService(serviceIdFromHash(location.hash))};window.addEventListener('hashchange',sync);return()=>window.removeEventListener('hashchange',sync)},[])
+ useEffect(()=>{const sync=()=>{if(!location.hash.startsWith('#tools/'))window.scrollTo(0,0);setDrawer(false);setArranging(false);setExpandedMedia(undefined);setRoute(location.hash);setPage(readPage(location.hash));setSelectedService(serviceIdFromHash(location.hash))};window.addEventListener('hashchange',sync);return()=>window.removeEventListener('hashchange',sync)},[])
  const [mode,setMode]=useState<Layout>(readLayout)
  const effective=effectiveLayout(mode,navigator.userAgent,(navigator as Navigator & {userAgentData?:{mobile:boolean}}).userAgentData?.mobile)
 
@@ -134,12 +142,30 @@ function App(){
  function openService(id:string){if(location.hash!==serviceHash(id))location.hash=serviceHash(id);setSelectedService(id);setPage('services');setExpandedMedia(undefined);if(compact||narrow)setDrawer(false);window.scrollTo(0,0)}
  const resources=useServiceResources(!!selectedService&&selectedService!=="dotmail"&&selectedService!=="webdav"&&!!data)
  const confirmAllowed=!!(confirm&&canControl&&data&&!busyFor(confirm.id)&&actionAllowed(data,confirm.id,confirm.action))
- const navPage=selectedService?'services':page==='history'||page==='messages'?'services':page
- const links=[
-  {id:'services',label:'服务中心',Icon:AppstoreOutlined},
-  {id:'devices',label:'工具',Icon:ToolOutlined},
-  {id:'settings',label:'设置',Icon:Settings}
- ] as const
+ const widget=/^#widget\/([1-9]|[12]\d|3[0-7])$/.exec(route)
+ const panel=widget?[Number(widget[1])]:panels[route]
+ const current=selectedService?serviceHash(selectedService):page==='devices'?'#tools':page==='settings'?'#settings':groups.flat().some(([url])=>url===route)||widget?route:'#services'
+ const tabIndex=current==='#service/dotmail'?3:current==='#settings'?4:['#tools','#adb'].includes(current)?1:['#events','#sync','#service/receiver'].includes(current)?2:0
+ const title=widget&&!selectedService?catalog[Number(widget[1])-1].title:groups.flat().find(([url])=>url===current)?.[1]??(active?name(active.s):'服务详情')
+ const extras=ordered.filter(({s})=>!groups.flat().some(([url])=>url===serviceHash(s.id)))
+ const headings:Record<string,string[]>={
+  '#events':['EVENTS / 03','事件调度台','先处理异常，再核验恢复。'],
+  '#tools':['DEVICES / 02','设备工作台','查看连接清单，选择设备并使用可用工具。'],
+  '#settings':['SETTINGS','设置与服务','调整此浏览器的布局和外观。'],
+  '#service/dotmail':['AUTOMATION','自动化','管理任务、版本和执行历史。'],
+  '#service/webdav':['WEBDAV','WebDAV 管理','管理服务健康与具体挂载启停分别呈现。'],
+  '#service/codex-proxy':['CODEX PROXY','Codex Proxy','额度、健康、模型与接入管理。'],
+  '#adb':['ADB / PHONE','ADB 与手机控制','设备在线和 ADB 授权分别显示。'],
+  '#sync':['SYNC','剪贴板与通知','按需访问剪贴板、消息和历史通知。'],
+  '#resources':['RESOURCES','系统资源','查看主机实时指标和历史趋势。'],
+  '#network':['NETWORK','网络与连接','查看访问路径、会话与吞吐。']
+ }
+ const [eyebrow,heading,sub]=headings[current]??[widget?'WIDGET':'SERVICES',title,'']
+
+
+
+
+
  function navigate(next:typeof page){
   const hash='#'+(next==='devices'?'tools':next)
   if(location.hash!==hash)location.hash=hash
@@ -175,32 +201,53 @@ function App(){
 
  {<Sidebar id="wd-navigation" role="navigation" aria-label="控制台" collapsible="none" className={drawer?"wd-sidebar wd-shift":"wd-sidebar"} inert={compact||narrow?!drawer:drawer}>
  <SidebarHeader className="h-16 justify-center px-4"><div className="flex items-center gap-2 font-semibold"><img src={import.meta.env.BASE_URL + "assets/watchdog-icon.svg"} width={28} height={28} alt="" />Watching Dot</div></SidebarHeader>
- <SidebarContent><SidebarGroup><SidebarGroupContent><SidebarMenu>
- {links.map(({id,label,Icon})=>
-  <SidebarMenuItem key={id}><SidebarMenuButton asChild isActive={navPage===id&&!selectedService}><a href={id==='devices'?'#tools':'#'+id} aria-current={navPage===id&&!selectedService?'page':undefined} onClick={e=>{e.preventDefault();navigate(id)}}><Icon aria-hidden/><span>{label}</span></a></SidebarMenuButton></SidebarMenuItem>)}
- </SidebarMenu></SidebarGroupContent></SidebarGroup><SidebarGroup><div className="wd-service-sidebar-label">服务</div><SidebarGroupContent><SidebarMenu><SidebarMenuItem><SidebarMenuButton asChild isActive={selectedService==="dotmail"}><a href="#service/dotmail"><AppstoreOutlined aria-hidden/><span>自动化</span></a></SidebarMenuButton></SidebarMenuItem>{ordered.map(({s})=><SidebarMenuItem key={s.id}><SidebarMenuButton asChild isActive={selectedService===s.id}><a href={serviceHash(s.id)} aria-current={selectedService===s.id?'page':undefined} onClick={e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0)return;e.preventDefault();openService(s.id)}}>{s.id==='receiver'?<img src="/react/assets/watchdog-icon.svg" width={18} height={18} alt=""/>:<AppstoreOutlined aria-hidden/>}<span>{name(s)}</span>{prefs.pinned.includes(s.id)&&<Pin size={14} aria-label="已置顶"/>}</a></SidebarMenuButton></SidebarMenuItem>)}</SidebarMenu></SidebarGroupContent></SidebarGroup></SidebarContent><SidebarFooter className="border-t p-4 text-xs text-muted-foreground">Big 控制台</SidebarFooter></Sidebar>}
+ <SidebarContent>{groups.map((group,i)=><SidebarGroup key={i}>
+ <div className="wd-service-sidebar-label">{['工作区','服务详情','系统'][i]}</div><SidebarGroupContent><SidebarMenu>
+ {(i===1?[...group,...extras.map(({s})=>[serviceHash(s.id),name(s)])]:group).map(([url,label])=>{
+ const Icon=tabs.find(([href])=>href===url)?.[2]??serviceIcons[url]??AppstoreOutlined
+ return <SidebarMenuItem key={url}><SidebarMenuButton asChild isActive={current===url}><a href={url} aria-current={current===url?'page':undefined} onClick={()=>{if(narrow||compact)setDrawer(false)}}><Icon aria-hidden/><span>{label}</span>{url.startsWith('#service/')&&prefs.pinned.includes(url.slice(9))&&<Pin size={14} aria-label="已置顶"/>}</a></SidebarMenuButton></SidebarMenuItem>
+ })}
+ </SidebarMenu></SidebarGroupContent></SidebarGroup>)}</SidebarContent><SidebarFooter className="border-t p-4 text-xs text-muted-foreground">Watching Dot</SidebarFooter></Sidebar>}
+
+
+
  {(compact||narrow)&&drawer&&<button className="wd-scrim" aria-label="关闭菜单" onClick={()=>{setDrawer(false);document.querySelector<HTMLButtonElement>('.wd-toggle')?.focus()}}/>}
  <SidebarInset inert={(compact||narrow)&&drawer} className="wd-page min-w-0 px-4 pt-4 md:px-6 md:pt-6">
- <header className="wd-workspace-header mb-4 flex flex-wrap items-start justify-between gap-2"><div><p className="wd-eyebrow">Watching Dot</p><h1 className="text-xl font-semibold tracking-tight md:text-2xl">{selectedService?(selectedService==='dotmail'?'自动化':active?name(active.s):selectedService==='receiver'?'消息':'服务详情'):compact&&navPage==="services"?"服务中心":links.find(l=>l.id===navPage)?.label}</h1></div><div className="glass-actions">{selectedService&&<Button aria-label="返回服务中心" icon={<ArrowLeft/>} onClick={()=>navigate('services')}>{null}</Button>}
+ <header className="wd-workspace-header"><div className="ws-crumb">{title}{current==='#services'?' / '+preset:''}</div><div className="glass-actions">
+ <Finder services={extras.map(({s})=>[serviceHash(s.id),name(s)])}/>
  <label className="glass-theme">{dark?<Moon/>:<Sun/>}<select aria-label="切换外观" value={theme} onChange={e=>setTheme(e.target.value as ThemeMode)}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option><option value="oled">OLED 纯黑</option></select></label>
- <Button hidden={navPage!=="services"} disabled={navPage!=="services"} className="wd-refresh" aria-label="刷新状态" title="立即刷新状态" icon={<ReloadOutlined/>} onClick={()=>setRefresh(v=>v+1)}>{null}</Button></div></header>
- {compact&&<nav className="wd-mobile-nav" data-page={navPage} aria-label="手机控制台导航"><Segmented block size="large" value={navPage}
-  options={[{label:"服务",value:"services",icon:<Home/>},{label:"工具",value:"devices",icon:<ToolOutlined/>},{label:"设置",value:"settings",icon:<Settings/>}]} onChange={navigate}/></nav>}
- {!compact&&<nav className="wd-desktop-tabs" aria-label="工作区标签"><Segmented value={navPage} options={[{label:'服务',value:'services'},{label:'工具',value:'devices'},{label:'设置',value:'settings'}]} onChange={navigate}/></nav>}
- {page==="settings"?<section className="wd-preferences">
+ <Button className="wd-refresh" aria-label="刷新状态" title="立即刷新状态" icon={<ReloadOutlined/>} onClick={()=>setRefresh(v=>v+1)}>{null}</Button></div></header>
+ {compact&&<nav className="wd-mobile-nav" aria-label="手机控制台导航">
+ <div className="ws-tabs"><i style={{transform:'translateX('+tabIndex*100+'%)'}}/>
+ {tabs.map(([href,label,Icon],i)=><a key={href} aria-current={tabIndex===i?'page':undefined} href={href}><Icon aria-hidden/>{label}</a>)}</div></nav>}
+ {current!=='#services'&&<div className="ws-heading"><div><small>{eyebrow}</small><h1>{heading}</h1>{sub&&<p>{sub}</p>}</div>
+ <div className="ws-actions">
+ {current==='#adb'&&<a href="#tools/flip">手机工具</a>}
+ {current==='#sync'&&<a href="#tools/clipboard">剪贴板</a>}
+ {['#sync'].includes(current)&&<><a href="#messages">互通消息</a><a href="#history">历史通知</a></>}{current==="#events"&&<button onClick={()=>setRefresh(i=>i+1)}>刷新事件</button>}
+  {['#resources','#network','#adb','#service/codex-proxy'].includes(current)&&<button className="ios-primary" onClick={()=>setRefresh(v=>v+1)}>刷新状态</button>}
+ {current==='#service/webdav'&&<span id="share-actions"/>}
+ {current==='#service/dotmail'&&<button className="ios-primary" onClick={()=>setRefresh(v=>v+1)}>刷新任务</button>}
+ {current==='#tools'&&<a href="#adb">查看 ADB 清单</a>}
+ {selectedService&&!['dotmail','webdav','codex-proxy'].includes(selectedService)&&<a href="#services"><ArrowLeft size={16}/> 工作台</a>}
+ </div></div>}
+
+
+ {page==="settings"?<div className="ws-settings"><section className="wd-preferences"><h2>外观</h2>
  <label>布局模式 <select aria-label="布局模式" value={mode} onChange={e=>{const value=e.target.value as Layout;setDrawer(false);setMode(value);try{localStorage.setItem('wd.layout',value)}catch{}}}><option value="auto">自动跟随浏览器</option><option value="mobile">移动</option><option value="desktop">桌面</option></select></label>
  <output aria-live="polite">当前布局 · {compact?'移动':'桌面'}</output>
- <label className="text-xs flex items-center gap-1">外观 <select aria-label="外观主题" className="rounded-lg border border-wd-line bg-wd-card px-2 min-h-9 text-sm" value={theme} onChange={e=>setTheme(e.target.value as ThemeMode)}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option><option value="oled">OLED 纯黑</option></select></label><ReleaseNotes/></section>:page==="devices"?<>
+ <label className="text-xs flex items-center gap-1">外观 <select aria-label="外观主题" className="rounded-lg border border-wd-line bg-wd-card px-2 min-h-9 text-sm" value={theme} onChange={e=>setTheme(e.target.value as ThemeMode)}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option><option value="oled">OLED 纯黑</option></select></label><div className="ios-line">设计语言 <span>Liquid Glass</span></div><p>动画 · 自动适应系统减少动态设置</p><a href="#services">编辑工作区 ›</a><ReleaseNotes/></section><section><h2>服务管理</h2>{ordered.map(({s})=><a key={s.id} href={serviceHash(s.id)}>{name(s)}<ServiceState service={s}/></a>)}<a href="#shortcuts">管理服务快捷入口 ›</a></section></div>:page==="devices"?<>
   {!canControl&&<Alert type="warning" className="mb-3" message="页面无法核验操作，请重新打开控制台。"/>}
   {error&&<Alert type="error" className="mb-3" message={error} action={<Button onClick={()=>setRefresh(i=>i+1)}>重试</Button>}/>}
-  <Devices/>
+  {route.startsWith('#tools/')?<Devices/>:<DeviceDesk data={data}><details className="full"><summary>设备工具与诊断</summary><Devices/></details></DeviceDesk>}
  </>:<>
  {data&&!canControl&&<Alert className="mb-3" message="当前页面无法核验操作，请刷新控制台。" type="warning" showIcon/>}
  {receipt&&<Alert role="alert" className="mb-3" message={receipt} type="warning" showIcon action={<Button onClick={()=>setReceipt('')}>知道了</Button>}/>}
  {toast&&<div role="status" aria-live="polite" className="wd-toast">{toast.message}</div>}
  {confirm&&<Modal open title={labels[confirm.action]+'「'+confirm.name+'」？'} footer={<><Button onClick={()=>setConfirm(undefined)}>取消</Button><Button danger disabled={!confirmAllowed} onClick={()=>void run(confirm.id,confirm.action)}>确认{labels[confirm.action]}</Button></>} onCancel={()=>setConfirm(undefined)}>{!confirmAllowed&&<Alert type="warning" role="alert" message="当前状态已变更，请取消并刷新后重试。"/>}<p>{confirm.action==='stop'?'正在使用此服务的连接可能中断。':'重启期间服务会暂时中断，正在进行的任务可能失败。'}</p></Modal>}
  {error?<Alert type="error" showIcon message={error} action={<Button onClick={()=>setRefresh(i=>i+1)}>重试</Button>}/>:!data?<Flex align="center" gap="small" role="status"><Spin size="small"/><Typography.Text type="secondary">正在读取服务状态…</Typography.Text></Flex>:<>
- {!selectedService?<><Board data={data} reload={refresh} control={control} />
+
+ {!selectedService?["#resources","#events","#adb","#sync","#network"].includes(current)?<Composition key={current} route={current} data={data} reload={refresh} control={control}><Suspense fallback={<Spin/>}><Resources key={refresh}/></Suspense></Composition>:current!=='#shortcuts'?<Board key={current+preset} preset={preset} choose={choose} panel={panel} data={data} reload={refresh} control={control}/>:<>
  <section aria-label="主页磁贴">
  <div className="wd-section-heading"><h2>服务快捷入口</h2><Button onClick={()=>setArranging(v=>!v)}>{arranging?'完成':'管理服务入口'}</Button></div>
  {unsaved&&<p role="alert">浏览器无法保存布局，刷新后可能丢失。</p>}
@@ -224,15 +271,18 @@ function App(){
    </a>
  })}</div></section></>:<div className="wd-service-workspace wd-detail-workspace"><section className="wd-workspace-registry">
  {selectedService==="dotmail"?<Dotmail key={refresh}/>:selectedService&&!active&&<Empty description="服务暂不可用"/>}
-  <Row gutter={{xs:12,lg:24}} className="wd-service-grid" aria-label="服务列表">{(active?[active]:[]).map(({s,children,relay})=><Col xs={24} lg={24} xl={24} className="wd-service-column" key={s.id}><ProCard className="wd-service-card" data-wd-service={s.id} title={<ServiceTitle id={s.id} name={name(s)}/>} extra={<span aria-label={s.name+'运行状态'}><ServiceState service={s}/></span>} bordered>
+ {selectedService==='codex-proxy'&&active&&<Composition route={current} data={data} reload={refresh} control={control}/>}
+ {selectedService==='webdav'&&active&&<div className="ios-grid"><Panel wide title="WebDAV 管理服务"><div className="ios-line">管理状态独立于各挂载的启停。<ServiceState service={active.s}/></div></Panel><Panel wide title="挂载目录"> {active.s.id==="webdav"&&<Suspense fallback={<Spin size="small"/>}><DavMounts blocked={!canControl||data.degraded||stateText(active.s).tone==='error'||busyFor("webdav")||!!data&&serviceBlocked(data,"webdav")}/></Suspense>}</Panel></div>}
+  <Row gutter={{xs:12,lg:24}} className="wd-service-grid" aria-label="服务列表">{(active?[active]:[]).map(({s,children,relay})=><Col xs={24} lg={24} xl={24} className="wd-service-column" key={s.id}><details open={!["webdav","codex-proxy"].includes(s.id)}><summary>服务管理与日志</summary><ProCard className="wd-service-card" data-wd-service={s.id} title={<ServiceTitle id={s.id} name={name(s)}/>} extra={<span aria-label={s.name+'运行状态'}><ServiceState service={s}/></span>} bordered>
  {s.id!=='webdav'&&(data.controls.includes(s.id)||nativeCameraControl(s.id,s.mode))&&<div className="wd-service-actions">{control(s)}</div>}
  <div aria-label={name(s)+'详情'}>
  {s.id==='receiver'&&<><Segmented value={page==='history'?'history':'messages'} options={[{label:'互通消息',value:'messages'},{label:'历史通知',value:'history'}]} onChange={v=>navigate(v)}/><Messages key={page==='history'?'history':'messages'} embedded history={page==='history'}/></>}
   {(s.detail||s.label||s.id==="receiver"||s.id==="codex-proxy"||s.id==="webdav"||s.id==="obs-camera"||s.id==="obs-desktop"||children.length>0)&&<div className="wd-service-panel" aria-label={s.name+'专属参数'}>
   {(s.detail||s.label)&&<Typography.Text type="secondary" aria-label="状态说明">{[s.label,s.detail].filter(Boolean).join(' · ')}</Typography.Text>}
  {s.id==="receiver"&&<WindowsBannerSetting compact/>}
+
  {s.id==="codex-proxy"&&<Suspense fallback={<Spin/>}><CodexProxyPanel/></Suspense>}
- {s.id==="webdav"&&<Suspense fallback={<Spin size="small"/>}><DavMounts blocked={!canControl||data.degraded||stateText(s).tone==='error'||busyFor("webdav")||!!data&&serviceBlocked(data,"webdav")}/></Suspense>}
+
  {(s.id==="obs-camera"||s.id==="obs-desktop")&&(()=>{
    const channel=s.id==="obs-camera"?"camera":"desktop"
    return <>{channel==='camera'&&<div aria-label="直播转发状态"><Space wrap><Typography.Text>直播转发</Typography.Text>{relay?<ServiceState service={relay}/>:<Typography.Text type="secondary">状态未确认</Typography.Text>}</Space>{relay?.detail&&<p className="mt-1 text-sm">{relay.detail}</p>}</div>}
@@ -249,7 +299,7 @@ function App(){
    return {key:metric,label:((metric==='gpu'||metric==='vramMiB')&&s.id==='obs-desktop')?label+'（进程峰值）':label,children:value===undefined?'未采集':value.toFixed(1)+unit}
  })}/>}
  </div>
- </ProCard></Col>)}</Row></section>
+ </ProCard></details></Col>)}</Row></section>
  </div>}</>}
  </>}</SidebarInset></SidebarProvider>
 }

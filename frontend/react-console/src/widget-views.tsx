@@ -45,10 +45,27 @@ const labels=['CPU','GPU','内存','显存']
 function SnapshotView({source:s}:Props){
  return <>{row('Big · 系统快照',s.current?time(s.current.at):'暂无有效采样')}<div className="tiles2">{fields.map((k,i)=><div className="tile" key={k}>{labels[i]}<div className="h2">{num(s.current?.processes['system:main']?.[k],i<2?'%':' MiB')}</div>{i<2&&<Spark values={s.history.data?.[i]===null?null:s.history.data?.[i]?.values}/>}</div>)}</div></>
 }
-function Trend({source:s}:Props){return <><b>系统 · 近 15 分钟快照</b>{labels.slice(0,2).map((l,i)=>{
- const series=s.history.data?.[i],v=series===null?null:series?.values,a=v?.filter(n=>n!=null)
- return <div key={l}>{row(l+(series?.at?' · '+time(series.at):''),'末值 '+num(v?.at(-1))+' · 峰值 '+num(a?.length?Math.max(...a):undefined))}<Spark values={v} color={i?'#557fca':undefined}/></div>
-})}</>}
+function Trend({source:{history}}:Props){
+ const [metric,pick]=useState(-1)
+ if(!history.data)return <p role="status">{history.error??'正在读取系统趋势…'}</p>
+ const series=history.data.map((s,i)=>({
+  label:labels[i],color:i?'#bf7a12':'var(--tint)',points:s?.times.map((t,j)=>({t,v:s.values[j]}))
+ })).filter((_,i)=>metric<0||metric===i)
+ const times=series.flatMap(s=>s.points?.map(p=>p.t)??[])
+ const end=Math.max(...times),start=Math.min(...times)
+ const peak=Math.max(100,...series.flatMap(s=>s.points?.map(p=>p.v??0)??[]))
+ return <div className="ws-trend">
+ <div className="row"><span>系统 · 近 15 分钟</span><select aria-label="趋势指标" value={metric} onChange={e=>pick(Number(e.target.value))}><option value={-1}>全部指标</option><option value={0}>CPU</option><option value={1}>GPU</option></select></div>
+ {end>start&&<svg viewBox="0 0 360 100" preserveAspectRatio="none" aria-hidden="true">
+ {series.map(({points,label,color})=><path key={label} d={points?.map(({v,t},j)=>v==null?'':(points[j-1]?.v==null?'M':'L')+360*(t-start)/(end-start)+' '+(97-94*v/peak)).join(' ')} fill="none" stroke={color} strokeWidth="2.2" vectorEffect="non-scaling-stroke"/>)}
+ </svg>}
+ {end>start&&<div className="axis"><span>{time(start)}</span><span>{time(end)}</span></div>}
+ {series.map(({points,label,color})=>{
+  const values=points?.map(p=>p.v).filter(v=>v!=null)??[]
+  return row(<><span style={{color}}>●</span> {label}</>,!points?'读取失败':values.length<2?'采样不足':<span title={'峰值 '+num(Math.max(...values))}>{num(points.at(-1)?.v)}</span>,label)
+ })}
+ </div>
+}
 function Gauge({source:s}:Props){
  const [limit,set]=useState(85)
  return <>{row('本地提示阈值 '+limit+'%',<input aria-label="负载阈值" type="range" min="1" max="100" value={limit} onChange={e=>set(+e.target.value)}/>)}<div className="tiles3">{['cpu','gpu','commit'].map((k,i)=>{

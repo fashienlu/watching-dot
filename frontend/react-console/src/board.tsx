@@ -1,16 +1,22 @@
 import {useState,useRef,useEffect,type ReactNode} from 'react'
-import {catalog,slot,move,restore,defaults,type Slot} from './widgets'
+import {catalog,layoutFor,presets,slot,move,restore,type Slot} from './widgets'
 import {useSources} from './widget-data'
 import {serviceCards} from './service-cards'
 import type {Service,Snapshot} from './status'
 import {views} from './widget-views'
 import './widgets.css'
 
-const storage='wd.widgets.v1'
-function read(){try{return restore(localStorage.getItem(storage))}catch{return defaults()}}
+import {Summary,destination} from './workspace'
+import {ArrowUpRight} from 'lucide-react'
 const groups=[...new Set(catalog.map(c=>c.group))]
 const number=(id:number)=>String(id).padStart(2,'0')
-export default function Board({data,control,reload}:{data:Snapshot,control:(s:Service)=>ReactNode,reload:number}){
+export default function Board({data,control,reload,preset,choose,panel}:{preset:string,choose:(k:string)=>void,panel?:number[],data:Snapshot,control:(s:Service)=>ReactNode,reload:number}){
+ const storage=preset==='日常'?'wd.widgets.v1':'wd.widgets.v1.'+preset
+ const defaults=()=>layoutFor(panel??presets[preset])
+ function read(){
+  if(!panel)try{const raw=localStorage.getItem(storage);if(raw)return restore(raw,defaults)}catch{}
+  return defaults()
+ }
  const [list,set]=useState(read),[edit,editing]=useState(false),[q,search]=useState(''),[group,filter]=useState(''),[failed,warn]=useState(false)
  const drag=useRef<number|null>(null)
  function save(next:Slot[]){
@@ -19,14 +25,25 @@ export default function Board({data,control,reload}:{data:Snapshot,control:(s:Se
  }
  const rows=serviceCards(data.services).map(c=>c.s)
  const exists=(id:string)=>rows.some(s=>s.id===id)
- const ids=list.filter(c=>!c.hidden).map(c=>c.id)
+ const [eventMode,selectEvents]=useState('全部')
+ const eventPage=!!panel&&location.hash==='#events'
+ const visible=(id:number)=>!eventPage||eventMode==='全部'||(eventMode==='需关注'?id===34:eventMode==='活动'?id===31:id===32||id===33)
+ const ids=list.filter(c=>!c.hidden&&visible(c.id)).map(c=>c.id)
  const source=useSources(ids,reload,exists('codex-proxy'),exists('receiver'),exists('webdav'))
  const [samples,track]=useState<Snapshot[]>([])
  const observe=ids.includes(28)||ids.includes(31)
  useEffect(()=>{if(observe)track(old=>old.at(-1)?.at===data.at?old:[...old.slice(-23),data]);else track(old=>old.length?[]:old)},[data,observe])
  const matches=catalog.filter(c=>(!group||c.group===group)&&(number(c.id)+c.title+c.group+keywords[c.id-1]).toLowerCase().includes(q.trim().toLowerCase()))
- return <section className="wd36" aria-label="个人磁贴">
- <div className="row"><h2 className="h">我的磁贴</h2><button className="button primary" aria-expanded={edit} onClick={()=>editing(!edit)}>{edit?'完成':'自定义磁贴'}</button></div>
+ return <section className="wd36" aria-label={panel?"详情磁贴":"个人磁贴"}>
+ {eventPage&&<div className="ws-bar"><div role="group" aria-label="事件分类">{['全部','需关注','活动','通知'].map(label=><button key={label} aria-pressed={eventMode===label} onClick={()=>selectEvents(label)}>{label}</button>)}</div></div>}
+ {!panel&&<>
+ <div className="ws-heading"><div><small>WORKSPACE / 01</small><h1>工作台</h1><p>在一个画布中组织你关心的设备、指标、服务和事件。</p></div>
+ <div className="ws-actions"><button aria-expanded={edit} onClick={()=>editing(!edit)}>{edit?'完成编辑':'编辑磁贴'}</button>
+ <button onClick={()=>{if(confirm('重置当前预设的布局？'))save(defaults())}}>重置布局</button></div></div>
+ <Summary data={data} key={reload}/>
+ <div className="ws-bar"><div role="group" aria-label="工作台预设">{Object.keys(presets).map(k=><button key={k} aria-pressed={preset===k} onClick={()=>choose(k)}>{k}</button>)}</div>
+ <span>{ids.length} / {catalog.length} 磁贴</span><button aria-expanded={edit} onClick={()=>editing(!edit)}>{edit?'收起编辑':'＋ 添加磁贴'}</button></div>
+ </>}
  {failed&&<p role="alert">无法保存布局，本次更改仅在当前页面生效。</p>}
  {edit&&<div className="card stack">
  <div className="row"><input type="search" placeholder="编号、名称或关键词" aria-label="搜索磁贴" value={q} onChange={e=>search(e.target.value)}/>
@@ -36,18 +53,18 @@ export default function Board({data,control,reload}:{data:Snapshot,control:(s:Se
  const item=list.find(x=>x.id===c.id)
  return <button className="button" data-add={c.id} key={c.id} disabled={!!item&&!item.hidden} onClick={()=>save(item?list.map(x=>x===item?{...x,hidden:false}:x):[...list,slot(c.id)])}>{number(c.id)} {c.title} · {item?item.hidden?'显示':'已添加':'＋'}</button>
  })}{!matches.length&&'没有匹配的磁贴'}</div>
- <p className="muted">已选 {list.length} / {catalog.length} · 拖动编号或用箭头排序。窄屏自动收窄，设置保存在此浏览器。</p></div>}
- {!ids.length&&!edit&&<p>暂无可见磁贴，请从自定义磁贴中添加。</p>}
+ <p className="muted">已选 {ids.length} / {catalog.length} · 拖动编号或用箭头排序。窄屏自动收窄，设置保存在此浏览器。</p></div>}
+ {!ids.length&&!edit&&<p>暂无可见磁贴，选择「添加磁贴」开始。</p>}
  <div className="mosaic">{list.map((x,i)=>{
- if(x.hidden&&!edit)return null
+ if((x.hidden&&!edit)||!visible(x.id))return null
  const c=catalog[x.id-1],View=views[x.id-1]
  const patch=(change:Partial<Slot>)=>save(list.map(y=>y===x?{...x,...change}:y))
- return <article key={x.id} data-widget={x.id} data-width={x.w} aria-label={c.title} className="card"
+ return <article style={x.height&&!edit?{height:x.height}:undefined} key={x.id} data-widget={x.id} data-width={x.w} aria-label={c.title} className="card"
  onDragOver={e=>{if(edit&&drag.current!==null)e.preventDefault()}} onDrop={e=>{e.preventDefault();if(edit&&drag.current!==null)save(move(list,drag.current,i));drag.current=null}}>
- <div className="card-head"><span className="num" draggable={edit} onDragStart={e=>{drag.current=i;e.dataTransfer.setData('text/plain',String(x.id))}} onDragEnd={()=>drag.current=null}>{number(c.id)}</span><h3 className="ctitle">{c.title}</h3>
+ <div className="card-head">{edit&&<span className="num" draggable={edit} onDragStart={e=>{drag.current=i;e.dataTransfer.setData('text/plain',String(x.id))}} onDragEnd={()=>drag.current=null}>{number(c.id)}</span>}<h3 className="ctitle">{c.title}</h3>{!edit&&destination(x.id)!==location.hash&&<a className="ws-open" href={destination(x.id)} aria-label={"打开"+c.title+"详情"}><ArrowUpRight/></a>}
  {edit&&<select aria-label={c.title+'尺寸'} value={x.w} onChange={e=>patch({w:+e.target.value})}>{[1,2,3,4].map(w=><option key={w} value={w}>{w}×{c.h}</option>)}</select>}</div>
  {edit&&<div className="row tools">{[-1,1].map(d=><button key={d} aria-label={(d<0?'上移':'下移')+c.title} disabled={!list[i+d]} onClick={()=>save(move(list,i,i+d))}>{d<0?'↑':'↓'}</button>)}
- <button onClick={()=>patch({hidden:!x.hidden})}>{x.hidden?'显示':'隐藏'}</button><button onClick={()=>save(list.filter(y=>y!==x))}>删除</button></div>}
+ <label>高度 {x.height??"自动"}<input type="range" aria-label={c.title+"高度"} min={160} max={960} value={x.height??320} onChange={e=>patch({height:+e.target.value})}/></label><button onClick={()=>patch({height:undefined})}>自动高度</button><button onClick={()=>patch({hidden:!x.hidden})}>{x.hidden?'显示':'隐藏'}</button><button onClick={()=>save(list.filter(y=>y!==x))}>删除</button></div>}
  {!x.hidden&&<div className="proto"><View {...{source,data,rows,control,samples}}/></div>}
  </article>
  })}</div></section>
