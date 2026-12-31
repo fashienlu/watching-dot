@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {banners} from './banners'
+import {Alert,Button,Space,Switch} from './shadcn-controls'
 import Conversation from './conversation-view'
 import {validToken} from './actions'
 const token=()=>document.querySelector<HTMLMetaElement>('meta[name="console-form"]')?.content??''
@@ -28,13 +29,13 @@ export function WindowsBannerSetting({compact=false}:{compact?:boolean}){
  return (<section className={compact?"mt-3 border-t border-wd-line pt-3":"max-w-2xl rounded-2xl border border-wd-line bg-wd-card p-4"} aria-busy={busy} aria-label="Windows 通知弹窗设置">
  {!compact&&<h2 className="mb-2 text-lg font-semibold">Big 的 Windows 通知弹窗</h2>}
  <p className="mb-3">只控制是否弹出 Windows 系统通知。关闭后，手机通知仍会接收并保存。</p>
- {enabled!==undefined&&<label className="inline-flex min-h-11 items-center gap-2"><input type="checkbox" role="switch" checked={enabled} disabled={busy||!validToken(token())} onChange={e=>void change(e.target.checked)}/>显示 Windows 弹窗</label>}
- <button className="ms-2 min-h-11 rounded-lg px-3 underline disabled:opacity-50" disabled={busy} onClick={()=>reload(i=>i+1)}>刷新设置</button>
- {msg&&<p className="mt-2" role="status">{msg}</p>}
+ {enabled!==undefined&&<Space size="small"><Switch aria-label="显示 Windows 弹窗" checked={enabled} loading={busy} disabled={!validToken(token())} onChange={v=>void change(v)}/><span>显示 Windows 弹窗</span></Space>}
+ <Button type="link" disabled={busy} onClick={()=>reload(i=>i+1)}>刷新设置</Button>
+ {msg&&<Alert className="mt-2" message={msg} type="info"/>}
  </section>)
 }
 
-export default function Messages({history=false}:{history?:boolean}){
- return <section><h1 className="mb-3 text-3xl font-semibold">{history?'历史通知':'消息中心'}</h1>
- {!history&&<WindowsBannerSetting/>}<Conversation notificationsOnly={history}/></section>
+export default function Messages({history=false,embedded=false}:{history?:boolean;embedded?:boolean}){
+ return <section>{!embedded&&<h1 className="mb-3 text-3xl font-semibold">{history?'历史通知':embedded?'互通消息':'消息'}</h1>}
+ {!history&&!embedded&&<WindowsBannerSetting/>}<Conversation notificationsOnly={history}/></section>
 }

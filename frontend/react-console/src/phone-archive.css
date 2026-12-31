@@ -1,0 +1,37 @@
+.archive-timeline {display:grid;gap:12px;border:1px solid var(--border);border-radius:14px;padding:12px;margin-block:12px;background:var(--card);color:var(--foreground)}
+.archive-date-row {display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:13px;font-weight:600}
+.archive-date-row select,.archive-all {border:1px solid var(--border);background:var(--background);color:var(--foreground);border-radius:8px;padding:7px 10px;min-height:36px}
+.archive-all[aria-pressed='true'],.archive-slot[aria-pressed='true'] {background:#0078d4;color:white;border-color:#0078d4}
+.archive-timeline-legend {display:flex;gap:10px 15px;flex-wrap:wrap;font-size:11px;color:var(--muted-foreground)}
+.archive-timeline-legend span {display:inline-flex;align-items:center;gap:5px}
+.archive-timeline-legend i {display:inline-block;width:10px;height:10px;border-radius:2px;border:1px solid currentColor}
+.archive-legend-playable {background:var(--foreground)}
+.archive-legend-listed {background:var(--muted-foreground)}
+.archive-legend-gap {background:transparent}
+.archive-legend-unknown {border-style:dashed!important}
+.archive-slot-grid {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+.archive-slot {display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:44px;padding:4px 2px;border-radius:7px;border:1px solid var(--border);font-variant-numeric:tabular-nums;font-size:11px;line-height:1.3;background:var(--background);color:var(--foreground)}
+.archive-slot small {font-size:10px;opacity:.8;margin-top:3px}
+.archive-slot[data-state='playable']:not([aria-pressed='true']) {background:var(--foreground);color:var(--background);border-color:var(--foreground)}
+.archive-slot[data-state='listed']:not([aria-pressed='true']) {background:var(--muted);color:var(--foreground);border-color:var(--muted-foreground)}
+.archive-slot[data-state='gap'],.archive-slot[data-state='unknown'] {color:var(--muted-foreground);opacity:.7}
+.archive-slot[data-state='unknown'] {border-style:dashed}
+.archive-slot:enabled,.archive-all {cursor:pointer}
+.archive-slot:enabled:hover:not([aria-pressed='true']),.archive-all:hover:not([aria-pressed='true']) {box-shadow:inset 0 0 0 1px currentColor}
+.archive-slot:focus-visible,.archive-all:focus-visible,.archive-date-row select:focus-visible {outline:2px solid var(--foreground);outline-offset:2px}
+.archive-hint {font-size:11px;color:var(--muted-foreground);line-height:1.5;margin:0}
+.archive-selected {font-size:13px;font-weight:600;margin:0}
+@media (max-width:600px) {.archive-timeline {padding:9px;gap:9px}.archive-slot-grid {grid-template-columns:repeat(4,minmax(0,1fr))}.archive-slot {min-height:46px;font-size:10px}.archive-date-row select,.archive-all {min-height:44px}.archive-timeline-legend {gap:8px 10px}}
+@media (max-width:345px) {.archive-slot-grid {grid-template-columns:repeat(3,minmax(0,1fr))}}
+.archive-range-row {display:grid;grid-template-columns:auto minmax(80px,1fr) auto minmax(80px,1fr);gap:8px;align-items:center;font-size:13px}
+.archive-range-row select {color:var(--foreground);background:var(--background);border:1px solid var(--border);border-radius:8px;padding:7px 9px;min-height:36px;min-width:0}
+.archive-range-row select:focus-visible {outline:2px solid var(--foreground);outline-offset:2px}
+@media(max-width:600px){.archive-range-row {grid-template-columns:auto minmax(0,1fr);gap:6px 9px}.archive-range-row select{min-height:44px}}
+.archive-date-row input[type=date]{min-width:0;max-width:100%;font:inherit;border:1px solid var(--border);border-radius:8px;color:inherit;background:var(--background);padding:7px 10px;min-height:36px;color-scheme:light dark}
+@media(pointer:coarse){.archive-timeline :is(button,select,input){min-height:44px;touch-action:manipulation}.archive-timeline :is(input,select){font-size:16px}}
+
+.archive-player,.archive-results {margin-block:12px;scroll-margin-block-start:12px;outline:none}
+.archive-section-heading {display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-block-end:8px}
+.archive-section-heading p {font-size:13px;font-weight:600;flex:1 1 100%;margin:0}
+.archive-section-heading button {min-height:36px}
+@media(max-width:600px){.archive-section-heading button {min-height:44px}}
