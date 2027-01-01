@@ -111,3 +111,21 @@ test('private automation entry reports recovery evidence separately from effecti
  for(const label of [row.blocked,row.outcome,'未安排','最近启动意向','恢复状态记录','执行器仍停用'])assert.ok(html.includes(label),label)
  assert.doesNotMatch(html,/已恢复|执行成功/)
 })
+
+test('fixed device tiles link to separate read-only detail pages', async t => {
+  globalThis.matchMedia = () => ({ matches: false })
+  globalThis.document = { querySelector: () => null }
+  t.after(() => { delete globalThis.matchMedia; delete globalThis.document })
+  const { FixedTiles, FixedDetail } = await vite.ssrLoadModule('/src/fixed-devices.tsx')
+  const home = render(FixedTiles, {})
+  assert.match(home, /href="#fixed\/tv"/)
+  assert.match(home, /href="#fixed\/zte"/)
+  assert.match(home, /首页显示/)
+  const tv = render(FixedDetail, {tv:true})
+  assert.match(tv, /正在检测屏幕/)
+  assert.doesNotMatch(tv, /<video|<img|遥控/)
+  const camera = render(FixedDetail, {tv:false})
+  assert.match(camera, /观看直播/)
+  assert.match(camera, /录像/)
+  assert.doesNotMatch(camera, /启动中兴监控|重启中兴监控/)
+})

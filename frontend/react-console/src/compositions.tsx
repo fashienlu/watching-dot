@@ -1,6 +1,6 @@
 import {useState,useEffect,type ReactNode} from 'react'
 import {watchInventory,AdbInventory} from './adb-inventory'
-import {serviceCards,stateText} from './service-cards'
+import {fixedDevice,serviceCards,stateText} from './service-cards'
 import {serviceHash} from './service-navigation'
 import {useSources} from './widget-data'
 import {views} from './widget-views'
@@ -50,7 +50,7 @@ export function Composition({route,data,reload,control,children}:{route:string,d
  <Panel title="需要关注">{data.degraded&&<p>状态数据不完整</p>}{bad.map(s=><a className="ios-line" key={s.id} href={serviceHash(s.id)}>{s.name}<span>{s.controlPending?'待确认':stateText(s).text} ›</span></a>)}{!bad.length&&'暂无已报告异常'}</Panel>
  <Panel title="恢复流程"><p>触发　›　执行　›　校验</p><a href="#service/dotmail">查看自动化执行历史 ›</a></Panel>
  <Panel wide title="事件时间线"><div className="ios-links">{['全部','异常','正常'].map(k=><button aria-pressed={filter===k} key={k} onClick={()=>choose(k)}>{k}</button>)}</div>
- {filter==='全部'?view(31):<>{samples.flatMap((snap,i)=>snap.services.filter(s=>samples[i-1]?.services.some(a=>a.id===s.id&&a.status!==s.status)&&stateText(s).tone===(filter==='异常'?'error':'ok')).map(s=><p key={snap.at+s.id}>{new Date(snap.at).toLocaleTimeString()} · {s.name} · {stateText(s).text}</p>)).reverse().slice(0,20)}<small>仅显示本次浏览记录的状态变化</small></>}</Panel></>}
+ {filter==='全部'?view(31):<>{samples.flatMap((snap,i)=>snap.services.filter(s=>!fixedDevice(s.id)&&samples[i-1]?.services.some(a=>a.id===s.id&&a.status!==s.status)&&stateText(s).tone===(filter==='异常'?'error':'ok')).map(s=><p key={snap.at+s.id}>{new Date(snap.at).toLocaleTimeString()} · {s.name} · {stateText(s).text}</p>)).reverse().slice(0,20)}<small>仅显示本次浏览记录的状态变化</small></>}</Panel></>}
  {route==='#resources'&&<><Metrics items={[[ 'CPU',val(m?.cpu)],['GPU',val(m?.gpu)],['显存',val(m?.vramMiB,' MiB')]]}/><Panel title="CPU · GPU · VRAM">{view(8)}<details onToggle={e=>{if(e.currentTarget.open)window.dispatchEvent(new Event("resize"))}}><summary>资源图表与指标选择</summary>{children}</details></Panel><Panel title="提交内存"><div className="ios-line"><strong>未采集</strong>提交上限 · 未采集</div><h3>物理内存</h3>{val(m?.memMiB,' MiB')??'未采集'}<p>分页池 / 非分页池 · 未采集</p></Panel><Panel title="进程资源排行">{view(11)}</Panel><Panel title="磁盘容量">{view(10)}</Panel></>}
  {route==='#network'&&<><Panel title="私网拓扑">{view(13)}</Panel><Panel title="出口延迟">{view(14)}</Panel><Panel title="端口与应用入口">{view(15)}<details><summary>地址与连接会话</summary>{view(16)}{view(17)}</details></Panel><Panel title="网络吞吐">{view(18)}</Panel></>}
  {route==='#sync'&&<><Panel title="通知收件箱">{view(32)}</Panel><Panel title="剪贴板">{view(23)}</Panel><Panel title="同步队列">{view(24)}</Panel><Panel title="事件记录">{view(33)}</Panel></>}

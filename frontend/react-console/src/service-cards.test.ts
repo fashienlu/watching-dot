@@ -16,10 +16,10 @@ test('distinguishes running, intentionally stopped, and abnormal or unverified',
  assert.equal(stateText(row('obs-notifier','unknown')).text,'状态未确认')
  assert.equal(stateText(row('recorder','degraded')).tone,'error')
 })
-test('live relay belongs to monitoring; it never adds another top-level task',()=>{
- const cards=serviceCards([row('relay'),row('obs-camera'),row('obs-desktop'),row('webdav-c'),row('webdav-d')])
- assert.deepEqual(cards.map(c=>c.s.id),['webdav','obs-camera','obs-desktop'])
- assert.equal(cards[1].relay?.id,'relay')
+test('fixed devices and relay never count as services',()=>{
+ const cards=serviceCards([row('tv'),row('relay'),row('obs-camera'),row('obs-desktop'),row('webdav-c'),row('webdav-d')])
+ assert.deepEqual(cards.map(c=>c.s.id),['webdav','obs-desktop'])
+ assert.deepEqual(countStates([row('tv'),row('obs-camera','offline'),row('relay')]),{ok:0,error:0,muted:0,unknown:0})
  assert.equal(cards[0].mounts.length,2)
  assert.deepEqual(serviceCards([row('relay')]),[])
 })
@@ -33,7 +33,7 @@ test('shows the new device link name without changing the service identity or st
 test('omits legacy clipboard sync rows but keeps messaging and other service cards',()=>{
  const cards=serviceCards([row('clipboard'),row('Clipboard_Sync'),row('wd-clipboard-sync'),
   {...row('old-wd-sync'),name:'剪贴板同步'},row('receiver'),row('obs-camera'),row('webdav-c')])
- assert.deepEqual(cards.map(c=>c.s.id),['webdav','receiver','obs-camera'])
+ assert.deepEqual(cards.map(c=>c.s.id),['webdav','receiver'])
 })
 test('manager is independent of zero, stopped, failed, and active mounts',()=>{
  for(const statuses of [[],['stopped','stopped'],['offline','degraded'],['healthy','stopped']]){

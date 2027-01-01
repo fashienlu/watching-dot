@@ -68,13 +68,15 @@ async fn lease(a:&Shared,s:&Spec,session:&str)->Option<Lease>{
  a.devices.leases.lock().await.get(s.key).filter(|l|l.session==session&&l.expires>now()).cloned()
 }
 #[derive(Deserialize,Default)]pub struct Body{form_token:String,consent:Option<String>,command:Option<String>,key:Option<String>,kind:Option<String>,gesture:Option<String>,x2:Option<String>,y2:Option<String>,x:Option<String>,y:Option<String>,#[serde(rename="endX")]end_x:Option<String>,#[serde(rename="endY")]end_y:Option<String>}
-pub async fn get(State(a):State<Shared>,Path((device,op)):Path<(String,String)>,h:HeaderMap)->Response{
+#[path = "tv_view.rs"] mod tv_view;
+pub async fn get(axum::extract::ConnectInfo(peer):axum::extract::ConnectInfo<std::net::SocketAddr>,State(a):State<Shared>,Path((device,op)):Path<(String,String)>,h:HeaderMap)->Response{
  if !authenticated(&a,&h).await{return StatusCode::UNAUTHORIZED.into_response()}
  if cross(&h){return StatusCode::FORBIDDEN.into_response()}
  let Some(s)=spec(&device)else{return StatusCode::NOT_FOUND.into_response()};
  let op=opcode(s.key,&op);
  let session=cookie_value(&h,"__Host-wd-rust").unwrap_or_default();
  let Ok(_busy)=a.devices.lock(s).try_lock()else{return fault(StatusCode::CONFLICT,"该设备正在处理上一项操作。")};
+ if s.key=="tv"{if let Some(target)=op.strip_prefix("view/"){return tv_view::view(peer,&h,target.to_owned()).await}}
  if op=="status"{
   let data=tokio::task::spawn_blocking(move||identify(s)).await.ok().flatten();
   let expires=lease(&a,s,&session).await.map(|x|x.expires).unwrap_or(0);

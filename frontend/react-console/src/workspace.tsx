@@ -13,6 +13,7 @@ export const tabs=[
 export const groups=[
  [['#services','工作台'],['#tools','设备'],['#events','事件中心']],
  [['#resources','系统资源'],['#network','网络与连接'],['#adb','ADB / 手机'],['#service/webdav','WebDAV'],['#service/dotmail','自动化'],['#service/codex-proxy','Codex Proxy'],['#sync','剪贴板与通知']],
+ [['#fixed/zte','中兴监控'],['#fixed/tv','雷鸟电视']],
  [['#settings','设置'],['#shortcuts','服务快捷入口']]
 ]
 export const serviceIcons:Record<string,typeof Home>={
